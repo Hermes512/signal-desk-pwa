@@ -361,6 +361,17 @@ def fetch_naver_chart(symbol, interval="1d", force=False):
 
     spark = [round(float(x), 2) for x in c_list[-20:]]
 
+    peak = -1.0
+    mdd_pct = 0.0
+    for x in c_list:
+        if x > peak:
+            peak = x
+        if peak > 0:
+            dd = (x - peak) / peak * 100.0
+            if dd < mdd_pct:
+                mdd_pct = dd
+    dd_now = ((c_list[-1] - peak) / peak * 100.0) if peak > 0 else 0.0
+
     price = c_list[-1]
     prev_close = c_list[-2]
     chg = price - prev_close
@@ -389,6 +400,10 @@ def fetch_naver_chart(symbol, interval="1d", force=False):
         "cci": cci[start:],
         "weeklyRsi": weekly_rsi,
         "spark": spark,
+        "mddPct": round(float(mdd_pct), 1),
+        "drawdownPct": round(float(dd_now), 1),
+        "highPrice": round(float(peak), 2) if peak > 0 else None,
+        "mddFrom": bars[0]["date"],
         "latest": {
             "ma5": ma5[-1],
             "ma20": ma20[-1],
@@ -711,6 +726,10 @@ def summarize(data, name_override=None):
         "asOfDate": data["asOfDate"],
         "weeklyRsi": data.get("weeklyRsi"),
         "spark": data.get("spark", []),
+        "mddPct": data.get("mddPct"),
+        "drawdownPct": data.get("drawdownPct"),
+        "highPrice": data.get("highPrice"),
+        "mddFrom": data.get("mddFrom"),
         "latest": data["latest"],
         "eval": data["eval"],
     }

@@ -404,6 +404,49 @@ html, body {
 .rsi-pill.buy { background: var(--buy-bg); color: var(--buy); }
 .rsi-pill.sell { background: var(--sell-bg); color: var(--sell); }
 
+.dd-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-muted);
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.07);
+}
+.dd-row .dd-val {
+  font-weight: 700;
+  color: var(--ink);
+}
+.dd-row .dd-val.deep {
+  color: var(--sell);
+}
+.mdd-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.mdd-cell {
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.mdd-cell .lbl {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  margin-bottom: 3px;
+}
+.mdd-cell .val {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  font-weight: 800;
+}
+.mdd-cell .val.deep { color: var(--sell); }
+
 .stock-card:active {
   background: var(--surface-2);
 }
@@ -1096,6 +1139,11 @@ html, body {
               </div>
             </div>
           </div>
+          ${(it.mddPct != null || it.drawdownPct != null) ? `
+          <div class="dd-row">
+            <span>고점 대비 <strong class="dd-val ${it.drawdownPct <= -20 ? "deep" : ""}">${it.drawdownPct != null ? (it.drawdownPct > 0 ? "+" : "") + Number(it.drawdownPct).toFixed(1) + "%" : "-"}</strong></span>
+            <span>MDD <strong class="dd-val ${it.mddPct <= -20 ? "deep" : ""}">${it.mddPct != null ? Number(it.mddPct).toFixed(1) + "%" : "-"}</strong></span>
+          </div>` : ""}
           <div class="card-foot">
             ${sparkSvg}
             <span class="foot-note ${footCls}">${esc(footText)}</span>
@@ -1359,6 +1407,23 @@ html, body {
           </div>
           ${renderBandChart(data.cci, cfg.cciLow, cfg.cciHigh, cciMin, cciMax, "var(--ma5)")}
         </div>
+
+        ${(data.mddPct != null || data.drawdownPct != null) ? `
+        <div class="form-label">낙폭 지표 (${esc(data.mddFrom || "")} ~ ${esc(data.asOfDate || "")} 종가 기준)</div>
+        <div class="mdd-grid">
+          <div class="mdd-cell">
+            <div class="lbl">기간 최고가</div>
+            <div class="val">${data.highPrice != null ? fmtPrice(data.highPrice, data.currency) : "-"}</div>
+          </div>
+          <div class="mdd-cell">
+            <div class="lbl">고점 대비</div>
+            <div class="val ${data.drawdownPct <= -20 ? "deep" : ""}">${data.drawdownPct != null ? (data.drawdownPct > 0 ? "+" : "") + Number(data.drawdownPct).toFixed(1) + "%" : "-"}</div>
+          </div>
+          <div class="mdd-cell">
+            <div class="lbl">최대 낙폭 (MDD)</div>
+            <div class="val ${data.mddPct <= -20 ? "deep" : ""}">${data.mddPct != null ? Number(data.mddPct).toFixed(1) + "%" : "-"}</div>
+          </div>
+        </div>` : ""}
 
         <div class="form-label">매수·매도 참고 근거 (${data.eval.score > 0 ? "+" : ""}${data.eval.score}점)</div>
         <div class="reason-list">
