@@ -274,25 +274,135 @@ html, body {
 
 /* Watchlist */
 .list {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 10px;
 }
 
 .stock-card {
   width: 100%;
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 13px;
-  padding: 13px 14px;
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 15px 12px;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 11px;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
+
+.stock-card.oversold {
+  border-color: var(--buy);
+  box-shadow: 0 0 0 1px rgba(42, 209, 130, 0.14);
+}
+.stock-card.overbought {
+  border-color: var(--sell);
+  box-shadow: 0 0 0 1px rgba(242, 92, 102, 0.14);
+}
+
+.rsi-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.rsi-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  padding: 9px 10px 10px;
+}
+
+.rsi-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 7px;
+}
+
+.rsi-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.rsi-num {
+  font-family: var(--font-mono);
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--ink);
+}
+.rsi-num.buy { color: var(--buy); }
+.rsi-num.sell { color: var(--sell); }
+
+.rsi-track {
+  position: relative;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: visible;
+}
+
+.rsi-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #5CA4FF;
+}
+.rsi-fill.buy { background: var(--buy); }
+.rsi-fill.sell { background: var(--sell); }
+
+.rsi-tick {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: rgba(240, 244, 248, 0.34);
+  border-radius: 1px;
+}
+[data-theme="light"] .rsi-tick {
+  background: rgba(20, 25, 35, 0.25);
+}
+
+.card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.spark-svg {
+  width: 112px;
+  height: 22px;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.foot-note {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  text-align: right;
+  white-space: nowrap;
+}
+.foot-note.buy { color: var(--buy); }
+.foot-note.sell { color: var(--sell); }
+
+.rsi-pill {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.rsi-pill.buy { background: var(--buy-bg); color: var(--buy); }
+.rsi-pill.sell { background: var(--sell-bg); color: var(--sell); }
 
 .stock-card:active {
   background: var(--surface-2);
@@ -902,36 +1012,93 @@ html, body {
       }
       const chgCls = it.changePct > 0 ? "up" : it.changePct < 0 ? "down" : "flat";
       const sign = it.changePct > 0 ? "+" : "";
-      const rsi = it.latest.rsi != null ? it.latest.rsi.toFixed(1) : "-";
-      const cci = it.latest.cci != null ? it.latest.cci.toFixed(0) : "-";
-      const rsiCls = it.latest.rsi <= cfg.rsiLow ? "buy" : it.latest.rsi >= cfg.rsiHigh ? "sell" : "";
-      const cciCls = it.latest.cci <= cfg.cciLow ? "buy" : it.latest.cci >= cfg.cciHigh ? "sell" : "";
-      const maCls = it.eval.ma_label.includes("골든") || it.eval.ma_label.includes("상향") ? "buy" : (it.eval.ma_label.includes("데드") || it.eval.ma_label.includes("하향") ? "sell" : "");
+      const dRsiVal = it.latest.rsi != null ? Number(it.latest.rsi) : null;
+      const wRsiVal = it.weeklyRsi != null ? Number(it.weeklyRsi) : null;
+      const dRsi = dRsiVal != null ? dRsiVal.toFixed(1) : "-";
+      const wRsi = wRsiVal != null ? wRsiVal.toFixed(1) : "-";
+      const dRsiCls = dRsiVal != null ? (dRsiVal <= cfg.rsiLow ? "buy" : dRsiVal >= cfg.rsiHigh ? "sell" : "") : "";
+      const wRsiCls = wRsiVal != null ? (wRsiVal <= cfg.rsiLow ? "buy" : wRsiVal >= cfg.rsiHigh ? "sell" : "") : "";
+      const dPct = dRsiVal != null ? Math.max(0, Math.min(100, dRsiVal)) : 0;
+      const wPct = wRsiVal != null ? Math.max(0, Math.min(100, wRsiVal)) : 0;
+      const lowTick = Math.max(0, Math.min(100, cfg.rsiLow));
+      const highTick = Math.max(0, Math.min(100, cfg.rsiHigh));
+
+      const isOversold = dRsiCls === "buy" || wRsiCls === "buy";
+      const isOverbought = dRsiCls === "sell" || wRsiCls === "sell";
+      const cardCls = isOversold ? "oversold" : isOverbought ? "overbought" : "";
+
+      let alertPill = "";
+      if (wRsiCls === "buy") alertPill = `<span class="rsi-pill buy">주봉 ≤${cfg.rsiLow}</span>`;
+      else if (dRsiCls === "buy") alertPill = `<span class="rsi-pill buy">일봉 ≤${cfg.rsiLow}</span>`;
+      else if (dRsiCls === "sell") alertPill = `<span class="rsi-pill sell">일봉 ≥${cfg.rsiHigh}</span>`;
+      else if (wRsiCls === "sell") alertPill = `<span class="rsi-pill sell">주봉 ≥${cfg.rsiHigh}</span>`;
+
+      let footCls = "";
+      let footText = `${it.eval.ma_label} · CCI ${it.latest.cci != null ? it.latest.cci.toFixed(0) : "-"}`;
+      if (isOversold) { footCls = "buy"; footText = "공포 · 분할매수 검토"; }
+      else if (isOverbought) { footCls = "sell"; footText = "과열 · 분할매도 시작"; }
+      else if (it.eval.signal === "buy") { footCls = "buy"; footText = `${it.eval.label} · ${it.eval.ma_label}`; }
+      else if (it.eval.signal === "sell") { footCls = "sell"; footText = `${it.eval.label} · ${it.eval.ma_label}`; }
+
+      const sparkVals = Array.isArray(it.spark) && it.spark.length >= 2 ? it.spark : [];
+      let sparkSvg = `<svg class="spark-svg" viewBox="0 0 112 22"></svg>`;
+      if (sparkVals.length >= 2) {
+        const minV = Math.min(...sparkVals);
+        const maxV = Math.max(...sparkVals);
+        const span = maxV - minV || 1;
+        const pts = sparkVals.map((v, idx) => {
+          const x = (idx / (sparkVals.length - 1)) * 110 + 1;
+          const y = 19 - ((v - minV) / span) * 16;
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        }).join(" ");
+        const stroke = isOversold ? "var(--buy)" : isOverbought ? "var(--sell)" : (sparkVals[sparkVals.length - 1] >= sparkVals[0] ? "#5CA4FF" : "var(--ink-muted)");
+        sparkSvg = `<svg class="spark-svg" viewBox="0 0 112 22" preserveAspectRatio="none"><polyline fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${pts}"/></svg>`;
+      }
 
       return `
-        <button type="button" class="stock-card" data-sym="${esc(it.symbol)}">
+        <button type="button" class="stock-card ${cardCls}" data-sym="${esc(it.symbol)}">
           <div class="stock-top">
             <div>
               <div class="sym-line">
                 <span class="sym">${esc(it.symbol.replace(".KS", "").replace(".KQ", ""))}</span>
-                <span class="mkt-pill">${esc(it.market)}</span>
+                ${alertPill || `<span class="mkt-pill">${esc(it.market)}</span>`}
                 ${it.marketState === "OPEN" ? `<span class="mkt-pill" style="color:var(--buy);background:var(--buy-bg);">● LIVE</span>` : ""}
                 ${(getTargetAlert(it.symbol).buy || getTargetAlert(it.symbol).sell) ? `<span class="mkt-pill" title="목표가 알림 설정됨">🔔</span>` : ""}
               </div>
-              <div class="stock-name">${esc(it.name)} · ${it.localTradedAt || it.marketTime ? fmtTimeKST(it.marketTime, it.localTradedAt) + " KST" : esc(it.asOfDate)}</div>
+              <div class="stock-name">${esc(it.name)}</div>
             </div>
             <div class="price-box">
               <div class="price">${fmtPrice(it.price, it.currency)}</div>
               <div class="chg ${chgCls}">${sign}${Number(it.changePct).toFixed(2)}%</div>
             </div>
           </div>
-          <div class="stock-bottom">
-            <span class="sig-badge ${it.eval.signal}">${esc(it.eval.label)} (${it.eval.score > 0 ? "+" : ""}${it.eval.score}점)</span>
-            <div class="chips">
-              <span class="ind-chip ${maCls}">${esc(it.eval.ma_label)}</span>
-              <span class="ind-chip ${rsiCls}">RSI ${rsi}</span>
-              <span class="ind-chip ${cciCls}">CCI ${cci}</span>
+          <div class="rsi-grid">
+            <div class="rsi-box">
+              <div class="rsi-head">
+                <span class="rsi-lbl">일봉 RSI</span>
+                <span class="rsi-num ${dRsiCls}">${dRsi}</span>
+              </div>
+              <div class="rsi-track">
+                <div class="rsi-fill ${dRsiCls}" style="width:${dPct.toFixed(1)}%"></div>
+                <span class="rsi-tick" style="left:${lowTick}%"></span>
+                <span class="rsi-tick" style="left:${highTick}%"></span>
+              </div>
             </div>
+            <div class="rsi-box">
+              <div class="rsi-head">
+                <span class="rsi-lbl">주봉 RSI</span>
+                <span class="rsi-num ${wRsiCls}">${wRsi}</span>
+              </div>
+              <div class="rsi-track">
+                <div class="rsi-fill ${wRsiCls}" style="width:${wPct.toFixed(1)}%"></div>
+                <span class="rsi-tick" style="left:${lowTick}%"></span>
+                <span class="rsi-tick" style="left:${highTick}%"></span>
+              </div>
+            </div>
+          </div>
+          <div class="card-foot">
+            ${sparkSvg}
+            <span class="foot-note ${footCls}">${esc(footText)}</span>
           </div>
         </button>
       `;

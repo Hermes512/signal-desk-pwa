@@ -268,7 +268,7 @@ def fetch_naver_chart(symbol, interval="1d", force=False):
         pass
 
     end_dt = datetime.now(timezone.utc) + timedelta(days=1)
-    start_dt = end_dt - timedelta(days=900 if is_weekly else 200)
+    start_dt = end_dt - timedelta(days=900 if is_weekly else 260)
     s_str = start_dt.strftime("%Y%m%d0000")
     e_str = end_dt.strftime("%Y%m%d0000")
 
@@ -348,6 +348,18 @@ def fetch_naver_chart(symbol, interval="1d", force=False):
     rsi = calc_rsi(c_list, 14)
     cci = calc_cci(h_list, l_list, c_list, 20)
 
+    weekly_rsi = None
+    if not is_weekly:
+        w_bars = resample_weekly(bars)
+        w_closes = [b["close"] for b in w_bars]
+        if len(w_closes) > 15:
+            w_r = calc_rsi(w_closes, 14)
+            weekly_rsi = round(float(w_r[-1]), 1) if w_r and w_r[-1] is not None else None
+    else:
+        weekly_rsi = round(float(rsi[-1]), 1) if rsi and rsi[-1] is not None else None
+
+    spark = [round(float(x), 2) for x in c_list[-20:]]
+
     price = c_list[-1]
     prev_close = c_list[-2]
     chg = price - prev_close
@@ -374,6 +386,8 @@ def fetch_naver_chart(symbol, interval="1d", force=False):
         "ma60": ma60[start:],
         "rsi": rsi[start:],
         "cci": cci[start:],
+        "weeklyRsi": weekly_rsi,
+        "spark": spark,
         "latest": {
             "ma5": ma5[-1],
             "ma20": ma20[-1],
@@ -694,6 +708,8 @@ def summarize(data, name_override=None):
         "localTradedAt": data.get("localTradedAt", ""),
         "source": data.get("source", "YAHOO"),
         "asOfDate": data["asOfDate"],
+        "weeklyRsi": data.get("weeklyRsi"),
+        "spark": data.get("spark", []),
         "latest": data["latest"],
         "eval": data["eval"],
     }
