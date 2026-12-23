@@ -1,0 +1,14 @@
+{
+  "name": "시그널 데스크 — 실시간 주식 시그널",
+  "short_name": "시그널 데스크",
+  "description": "미국·한국장 실시간 시세, S&P500·나스닥·다우·DXY, MA 크로스·RSI·CCI 알림",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0D1117",
+  "theme_color": "#0D1117",
+  "orientation": "portrait",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

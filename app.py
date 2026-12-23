@@ -1,0 +1,1034 @@
+import json
+import os
+import sqlite3
+import time
+from datetime import datetime, timedelta, timezone
+from flask import Flask, jsonify, request, send_from_directory
+import requests
+
+app = Flask(__name__, static_folder="static", static_url_path="")
+
+DATA_DIR = os.environ.get("DATA_DIR", ".")
+os.makedirs(DATA_DIR, exist_ok=True)
+DB_PATH = os.path.join(DATA_DIR, "stock_cache.db")
+
+DEFAULT_WATCHLIST = [
+    {"symbol": "NVDA", "name": "엔비디아", "market": "US"},
+    {"symbol": "AAPL", "name": "애플", "market": "US"},
+    {"symbol": "MSFT", "name": "마이크로소프트", "market": "US"},
+    {"symbol": "GOOGL", "name": "알파벳 A", "market": "US"},
+    {"symbol": "TSLA", "name": "테슬라", "market": "US"},
+    {"symbol": "QQQ", "name": "인베스코 QQQ", "market": "US"},
+    {"symbol": "SPY", "name": "SPDR S&P 500", "market": "US"},
+    {"symbol": "005930.KS", "name": "삼성전자", "market": "KR"},
+    {"symbol": "000660.KS", "name": "SK하이닉스", "market": "KR"},
+]
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+}
+CACHE_TTL_SEC = 900   # 15 minutes for 6mo daily OHLCV bars
+QUOTE_TTL_SEC = 5     # 5 seconds for Naver real-time quotes
+
+NAVER_US_MAP = {
+    "NVDA": "NVDA.O",
+    "AAPL": "AAPL.O",
+    "MSFT": "MSFT.O",
+    "TSLA": "TSLA.O",
+    "QQQ": "QQQ.O",
+    "AMZN": "AMZN.O",
+    "GOOGL": "GOOGL.O",
+    "META": "META.O",
+    "AMD": "AMD.O",
+    "SPY": "SPY",
+}
+
+
+def get_db():
+    conn = sqlite3.connect(DB_PATH, timeout=5)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS quote_cache (
+            symbol TEXT PRIMARY KEY,
+            range_key TEXT,
+            fetched_at INTEGER,
+            payload TEXT
+        )
+        """
+    )
+    return conn
+
+
+def calc_sma(values, period):
+    out = [None] * len(values)
+    if len(values) < period:
+        return out
+    running = 0.0
+    for i, v in enumerate(values):
+        running += v
+        if i >= period:
+            running -= values[i - period]
+        if i >= period - 1:
+            out[i] = round(running / period, 4)
+    return out
+
+
+def calc_rsi(closes, period=14):
+    out = [None] * len(closes)
+    if len(closes) <= period:
+        return out
+    gains = 0.0
+    losses = 0.0
+    for i in range(1, period + 1):
+        diff = closes[i] - closes[i - 1]
+        if diff >= 0:
+            gains += diff
+        else:
+            losses -= diff
+    avg_gain = gains / period
+    avg_loss = losses / period
+    if avg_loss == 0:
+        out[period] = 100.0
+    else:
+        rs = avg_gain / avg_loss
+        out[period] = round(100.0 - (100.0 / (1.0 + rs)), 2)
+
+    for i in range(period + 1, len(closes)):
+        diff = closes[i] - closes[i - 1]
+        gain = diff if diff > 0 else 0.0
+        loss = -diff if diff < 0 else 0.0
+        avg_gain = (avg_gain * (period - 1) + gain) / period
+        avg_loss = (avg_loss * (period - 1) + loss) / period
+        if avg_loss == 0:
+            out[i] = 100.0
+        else:
+            rs = avg_gain / avg_loss
+            out[i] = round(100.0 - (100.0 / (1.0 + rs)), 2)
+    return out
+
+
+def calc_cci(highs, lows, closes, period=20):
+    out = [None] * len(closes)
+    if len(closes) < period:
+        return out
+    tps = [(highs[i] + lows[i] + closes[i]) / 3.0 for i in range(len(closes))]
+    for i in range(period - 1, len(tps)):
+        window = tps[i - period + 1 : i + 1]
+        sma = sum(window) / period
+        md = sum(abs(x - sma) for x in window) / period
+        if md == 0:
+            out[i] = 0.0
+        else:
+            out[i] = round((tps[i] - sma) / (0.015 * md), 2)
+    return out
+
+
+def evaluate_signals(closes, ma5, ma20, ma60, rsi, cci, rsi_low=30, rsi_high=70, cci_low=-100, cci_high=100):
+    last_idx = len(closes) - 1
+    score = 0
+    reasons = []
+
+    # 1. MA5 / MA20 cross & alignment
+    m5_cur, m20_cur = ma5[last_idx], ma20[last_idx]
+    m5_prev = ma5[last_idx - 1] if last_idx > 0 else None
+    m20_prev = ma20[last_idx - 1] if last_idx > 0 else None
+    ma_label = "데이터 부족"
+    ma_cross_recent = None
+
+    # Check crosses in last 5 trading days
+    for k in range(max(1, last_idx - 4), last_idx + 1):
+        if ma5[k] is not None and ma20[k] is not None and ma5[k - 1] is not None and ma20[k - 1] is not None:
+            if ma5[k - 1] <= ma20[k - 1] and ma5[k] > ma20[k]:
+                ma_cross_recent = "golden_5_20"
+            elif ma5[k - 1] >= ma20[k - 1] and ma5[k] < ma20[k]:
+                ma_cross_recent = "dead_5_20"
+
+    if m5_cur is not None and m20_cur is not None:
+        if ma_cross_recent == "golden_5_20":
+            score += 2
+            ma_label = "골든크로스"
+            reasons.append({"key": "MA5/20", "state": "buy", "delta": "+2", "text": "최근 5일 내 MA5가 MA20을 상향 돌파(골든크로스)"})
+        elif ma_cross_recent == "dead_5_20":
+            score -= 2
+            ma_label = "데드크로스"
+            reasons.append({"key": "MA5/20", "state": "sell", "delta": "-2", "text": "최근 5일 내 MA5가 MA20을 하향 돌파(데드크로스)"})
+        elif m5_cur > m20_cur:
+            score += 1
+            ma_label = "단기 상향"
+            reasons.append({"key": "MA5/20", "state": "buy", "delta": "+1", "text": "MA5가 MA20 위에서 상승 추세 유지"})
+        else:
+            score -= 1
+            ma_label = "단기 하향"
+            reasons.append({"key": "MA5/20", "state": "sell", "delta": "-1", "text": "MA5가 MA20 아래에서 약세 흐름"})
+
+    # 2. MA20 / MA60 mid-term trend
+    m60_cur = ma60[last_idx]
+    if m20_cur is not None and m60_cur is not None:
+        if m20_cur > m60_cur:
+            score += 1
+            reasons.append({"key": "MA20/60", "state": "buy", "delta": "+1", "text": "중기 정배열(MA20 > MA60)"})
+        else:
+            score -= 1
+            reasons.append({"key": "MA20/60", "state": "sell", "delta": "-1", "text": "중기 역배열(MA20 < MA60)"})
+
+    # 3. RSI(14)
+    rsi_cur = rsi[last_idx]
+    if rsi_cur is not None:
+        if rsi_cur <= rsi_low:
+            score += 2
+            reasons.append({"key": "RSI(14)", "state": "buy", "delta": "+2", "text": f"RSI {rsi_cur:.1f} — 과매도 구간({rsi_low} 이하) 매수 참고"})
+        elif rsi_cur >= rsi_high:
+            score -= 2
+            reasons.append({"key": "RSI(14)", "state": "sell", "delta": "-2", "text": f"RSI {rsi_cur:.1f} — 과매수 구간({rsi_high} 이상) 매도 참고"})
+        elif rsi_cur <= rsi_low + 10:
+            score += 1
+            reasons.append({"key": "RSI(14)", "state": "buy", "delta": "+1", "text": f"RSI {rsi_cur:.1f} — 과매도 근접 구간"})
+        elif rsi_cur >= rsi_high - 10:
+            score -= 1
+            reasons.append({"key": "RSI(14)", "state": "sell", "delta": "-1", "text": f"RSI {rsi_cur:.1f} — 과매수 근접 구간"})
+        else:
+            reasons.append({"key": "RSI(14)", "state": "neutral", "delta": "0", "text": f"RSI {rsi_cur:.1f} — 중립 구간"})
+
+    # 4. CCI(20)
+    cci_cur = cci[last_idx]
+    if cci_cur is not None:
+        if cci_cur <= cci_low:
+            score += 2
+            reasons.append({"key": "CCI(20)", "state": "buy", "delta": "+2", "text": f"CCI {cci_cur:.1f} — 과매도 구간({cci_low} 이하) 반등 주목"})
+        elif cci_cur >= cci_high:
+            score -= 2
+            reasons.append({"key": "CCI(20)", "state": "sell", "delta": "-2", "text": f"CCI {cci_cur:.1f} — 과매수 구간(+{cci_high} 이상) 과열 주의"})
+        else:
+            reasons.append({"key": "CCI(20)", "state": "neutral", "delta": "0", "text": f"CCI {cci_cur:.1f} — 중립 구간"})
+
+    if score >= 3:
+        signal, label = "buy", "매수 참고"
+    elif score >= 1:
+        signal, label = "buy_soft", "분할 매수"
+    elif score <= -3:
+        signal, label = "sell", "매도 참고"
+    elif score <= -1:
+        signal, label = "sell_soft", "분할 매도"
+    else:
+        signal, label = "neutral", "중립·관망"
+
+    return {
+        "score": score,
+        "signal": signal,
+        "label": label,
+        "ma_label": ma_label,
+        "ma_cross": ma_cross_recent,
+        "reasons": reasons,
+    }
+
+
+def resample_weekly(bars):
+    weeks = {}
+    order = []
+    for b in bars:
+        dt = datetime.strptime(b["date"], "%Y-%m-%d")
+        iso = dt.isocalendar()
+        wk = (iso[0], iso[1])
+        if wk not in weeks:
+            weeks[wk] = {
+                "date": b["date"],
+                "open": b["open"],
+                "high": b["high"],
+                "low": b["low"],
+                "close": b["close"],
+                "volume": b["volume"],
+            }
+            order.append(wk)
+        else:
+            cur = weeks[wk]
+            cur["high"] = max(cur["high"], b["high"])
+            cur["low"] = min(cur["low"], b["low"])
+            cur["close"] = b["close"]
+            cur["volume"] += b["volume"]
+            cur["date"] = b["date"]
+    return [weeks[k] for k in order]
+
+
+def fetch_naver_chart(symbol, interval="1d", force=False):
+    now = int(time.time())
+    is_weekly = interval == "1wk"
+    cache_key = f"nc|{symbol}|{interval}"
+    stale = None
+    try:
+        with get_db() as conn:
+            row = conn.execute(
+                "SELECT fetched_at, payload FROM quote_cache WHERE symbol = ?",
+                (cache_key,),
+            ).fetchone()
+            if row:
+                stale = json.loads(row[1])
+                if not force and (now - row[0]) < CACHE_TTL_SEC:
+                    return stale
+    except Exception:
+        pass
+
+    end_dt = datetime.now(timezone.utc) + timedelta(days=1)
+    start_dt = end_dt - timedelta(days=900 if is_weekly else 200)
+    s_str = start_dt.strftime("%Y%m%d0000")
+    e_str = end_dt.strftime("%Y%m%d0000")
+
+    rows = None
+    if symbol.endswith((".KS", ".KQ")):
+        code = symbol.split(".")[0]
+        try:
+            r = requests.get(
+                f"https://api.stock.naver.com/chart/domestic/item/{code}/day?startDateTime={s_str}&endDateTime={e_str}",
+                headers=HEADERS,
+                timeout=7,
+            )
+            if r.status_code == 200 and isinstance(r.json(), list) and len(r.json()) >= 2:
+                rows = r.json()
+        except Exception:
+            pass
+    else:
+        candidates = [NAVER_US_MAP[symbol]] if symbol in NAVER_US_MAP else []
+        for suf in (".O", "", ".N", ".K"):
+            cand = f"{symbol}{suf}"
+            if cand not in candidates:
+                candidates.append(cand)
+        for cand in candidates:
+            try:
+                r = requests.get(
+                    f"https://api.stock.naver.com/chart/foreign/item/{cand}/day?startDateTime={s_str}&endDateTime={e_str}",
+                    headers=HEADERS,
+                    timeout=7,
+                )
+                if r.status_code == 200 and isinstance(r.json(), list) and len(r.json()) >= 2:
+                    rows = r.json()
+                    break
+            except Exception:
+                continue
+
+    if not rows:
+        if stale is not None:
+            return stale
+        return None
+
+    bars = []
+    for item in rows:
+        d = str(item.get("localDate") or "")
+        if len(d) != 8:
+            continue
+        c = item.get("closePrice")
+        o = item.get("openPrice")
+        h = item.get("highPrice")
+        l = item.get("lowPrice")
+        if c is None or o is None or h is None or l is None:
+            continue
+        bars.append(
+            {
+                "date": f"{d[:4]}-{d[4:6]}-{d[6:8]}",
+                "open": round(float(o), 4),
+                "high": round(float(h), 4),
+                "low": round(float(l), 4),
+                "close": round(float(c), 4),
+                "volume": int(item.get("accumulatedTradingVolume") or 0),
+            }
+        )
+
+    if len(bars) < 2:
+        return stale
+
+    if is_weekly:
+        bars = resample_weekly(bars)
+        if len(bars) < 2:
+            return stale
+
+    c_list = [b["close"] for b in bars]
+    h_list = [b["high"] for b in bars]
+    l_list = [b["low"] for b in bars]
+    ma5 = calc_sma(c_list, 5)
+    ma20 = calc_sma(c_list, 20)
+    ma60 = calc_sma(c_list, 60)
+    rsi = calc_rsi(c_list, 14)
+    cci = calc_cci(h_list, l_list, c_list, 20)
+
+    price = c_list[-1]
+    prev_close = c_list[-2]
+    chg = price - prev_close
+    chg_pct = (chg / prev_close * 100.0) if prev_close else 0.0
+
+    keep = min(90, len(bars))
+    start = len(bars) - keep
+
+    payload = {
+        "symbol": symbol,
+        "shortName": symbol,
+        "currency": "KRW" if symbol.endswith((".KS", ".KQ")) else "USD",
+        "market": "KR" if symbol.endswith((".KS", ".KQ")) else "US",
+        "price": round(float(price), 2),
+        "change": round(float(chg), 2),
+        "changePct": round(float(chg_pct), 2),
+        "marketState": "",
+        "interval": interval,
+        "asOfDate": bars[-1]["date"],
+        "source": "NAVER",
+        "bars": bars[start:],
+        "ma5": ma5[start:],
+        "ma20": ma20[start:],
+        "ma60": ma60[start:],
+        "rsi": rsi[start:],
+        "cci": cci[start:],
+        "latest": {
+            "ma5": ma5[-1],
+            "ma20": ma20[-1],
+            "ma60": ma60[-1],
+            "rsi": rsi[-1],
+            "cci": cci[-1],
+        },
+        "eval": evaluate_signals(c_list, ma5, ma20, ma60, rsi, cci),
+    }
+
+    try:
+        with get_db() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO quote_cache (symbol, range_key, fetched_at, payload) VALUES (?, ?, ?, ?)",
+                (cache_key, "6mo", now, json.dumps(payload)),
+            )
+    except Exception:
+        pass
+    return payload
+
+
+def fetch_chart(symbol, interval="1d", force=False):
+    naver = fetch_naver_chart(symbol, interval=interval, force=force)
+    if naver is not None:
+        return naver
+    rng = "2y" if interval == "1wk" else "6mo"
+    data = fetch_yahoo_chart(symbol, rng, force=force)
+    if interval == "1wk" and data and data.get("bars"):
+        wbars = resample_weekly(data["bars"])
+        if len(wbars) >= 2:
+            c_list = [b["close"] for b in wbars]
+            h_list = [b["high"] for b in wbars]
+            l_list = [b["low"] for b in wbars]
+            data["bars"] = wbars
+            data["ma5"] = calc_sma(c_list, 5)
+            data["ma20"] = calc_sma(c_list, 20)
+            data["ma60"] = calc_sma(c_list, 60)
+            data["rsi"] = calc_rsi(c_list, 14)
+            data["cci"] = calc_cci(h_list, l_list, c_list, 20)
+            data["interval"] = "1wk"
+            data["eval"] = evaluate_signals(c_list, data["ma5"], data["ma20"], data["ma60"], data["rsi"], data["cci"])
+    return data
+
+
+def fetch_yahoo_chart(symbol, range_key="6mo", force=False):
+    now = int(time.time())
+    cache_key = f"{symbol}|{range_key}"
+    stale_payload = None
+    try:
+        with get_db() as conn:
+            row = conn.execute(
+                "SELECT fetched_at, payload FROM quote_cache WHERE symbol = ?",
+                (cache_key,),
+            ).fetchone()
+            if row:
+                stale_payload = json.loads(row[1])
+                if not force and (now - row[0]) < CACHE_TTL_SEC:
+                    return stale_payload
+    except Exception:
+        pass
+
+    data = None
+    last_err = None
+    for host in ("query2.finance.yahoo.com", "query1.finance.yahoo.com"):
+        try:
+            url = f"https://{host}/v8/finance/chart/{symbol}?range={range_key}&interval=1d&includePrePost=true"
+            resp = requests.get(url, headers=HEADERS, timeout=7)
+            if resp.status_code == 200:
+                data = resp.json()
+                break
+            last_err = f"HTTP {resp.status_code}"
+        except Exception as e:
+            last_err = str(e)
+
+    if data is None:
+        if stale_payload is not None:
+            return stale_payload
+        raise ValueError(last_err or "Fetch failed")
+    result = data.get("chart", {}).get("result")
+    if not result:
+        raise ValueError("No chart result")
+
+    item = result[0]
+    meta = item.get("meta", {})
+    timestamps = item.get("timestamp") or []
+    quote = (item.get("indicators", {}).get("quote") or [{}])[0]
+    opens = quote.get("open") or []
+    highs = quote.get("high") or []
+    lows = quote.get("low") or []
+    closes = quote.get("close") or []
+    volumes = quote.get("volume") or []
+
+    bars = []
+    for i, ts in enumerate(timestamps):
+        c = closes[i] if i < len(closes) else None
+        h = highs[i] if i < len(highs) else None
+        l = lows[i] if i < len(lows) else None
+        o = opens[i] if i < len(opens) else None
+        v = volumes[i] if i < len(volumes) else 0
+        if c is None or h is None or l is None or o is None:
+            continue
+        dt = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+        bars.append(
+            {
+                "date": dt,
+                "open": round(o, 4),
+                "high": round(h, 4),
+                "low": round(l, 4),
+                "close": round(c, 4),
+                "volume": int(v or 0),
+            }
+        )
+
+    if len(bars) < 2:
+        raise ValueError("Insufficient bars")
+
+    c_list = [b["close"] for b in bars]
+    h_list = [b["high"] for b in bars]
+    l_list = [b["low"] for b in bars]
+    ma5 = calc_sma(c_list, 5)
+    ma20 = calc_sma(c_list, 20)
+    ma60 = calc_sma(c_list, 60)
+    rsi = calc_rsi(c_list, 14)
+    cci = calc_cci(h_list, l_list, c_list, 20)
+
+    price = meta.get("regularMarketPrice") or c_list[-1]
+    market_time = meta.get("regularMarketTime")
+    market_state = meta.get("marketState") or ""
+    prev_close = meta.get("chartPreviousClose") or c_list[-2]
+    # Use previous trading bar close for accurate daily change
+    day_prev = c_list[-2] if len(c_list) >= 2 else prev_close
+    chg = price - day_prev
+    chg_pct = (chg / day_prev * 100.0) if day_prev else 0.0
+
+    # Keep last 90 bars for chart rendering
+    keep = min(90, len(bars))
+    start = len(bars) - keep
+
+    payload = {
+        "symbol": symbol,
+        "shortName": meta.get("shortName") or meta.get("longName") or symbol,
+        "currency": meta.get("currency") or ("KRW" if symbol.endswith((".KS", ".KQ")) else "USD"),
+        "market": "KR" if symbol.endswith((".KS", ".KQ")) else "US",
+        "price": round(float(price), 2),
+        "change": round(float(chg), 2),
+        "changePct": round(float(chg_pct), 2),
+        "marketTime": market_time,
+        "marketState": market_state,
+        "asOfDate": bars[-1]["date"],
+        "bars": bars[start:],
+        "ma5": ma5[start:],
+        "ma20": ma20[start:],
+        "ma60": ma60[start:],
+        "rsi": rsi[start:],
+        "cci": cci[start:],
+        "latest": {
+            "ma5": ma5[-1],
+            "ma20": ma20[-1],
+            "ma60": ma60[-1],
+            "rsi": rsi[-1],
+            "cci": cci[-1],
+        },
+        "eval": evaluate_signals(c_list, ma5, ma20, ma60, rsi, cci),
+    }
+
+    try:
+        with get_db() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO quote_cache (symbol, range_key, fetched_at, payload) VALUES (?, ?, ?, ?)",
+                (cache_key, range_key, now, json.dumps(payload)),
+            )
+    except Exception:
+        pass
+
+    return payload
+
+
+def fetch_naver_realtime(symbol):
+    now = int(time.time())
+    rt_key = f"rt|{symbol}"
+    try:
+        with get_db() as conn:
+            row = conn.execute(
+                "SELECT fetched_at, payload FROM quote_cache WHERE symbol = ?",
+                (rt_key,),
+            ).fetchone()
+            if row and (now - row[0]) < QUOTE_TTL_SEC:
+                return json.loads(row[1])
+    except Exception:
+        pass
+
+    result = None
+    if symbol.endswith((".KS", ".KQ")):
+        code = symbol.split(".")[0]
+        try:
+            r = requests.get(
+                f"https://polling.finance.naver.com/api/realtime/domestic/stock/{code}",
+                headers=HEADERS,
+                timeout=5,
+            )
+            if r.status_code == 200:
+                datas = r.json().get("datas") or []
+                if datas:
+                    d = datas[0]
+                    raw_p = str(d.get("closePrice") or "").replace(",", "")
+                    raw_c = str(d.get("compareToPreviousClosePrice") or "0").replace(",", "")
+                    raw_r = str(d.get("fluctuationsRatio") or "0").replace(",", "")
+                    if raw_p:
+                        result = {
+                            "price": float(raw_p),
+                            "change": float(raw_c),
+                            "changePct": float(raw_r),
+                            "marketState": d.get("marketStatus") or "",
+                            "localTradedAt": d.get("localTradedAt") or "",
+                            "source": "NAVER_RT",
+                        }
+        except Exception:
+            pass
+    else:
+        candidates = [NAVER_US_MAP[symbol]] if symbol in NAVER_US_MAP else []
+        for suf in (".O", "", ".N", ".K"):
+            cand = f"{symbol}{suf}"
+            if cand not in candidates:
+                candidates.append(cand)
+        for cand in candidates:
+            try:
+                r = requests.get(
+                    f"https://api.stock.naver.com/stock/{cand}/basic",
+                    headers=HEADERS,
+                    timeout=5,
+                )
+                if r.status_code == 200:
+                    d = r.json()
+                    raw_p = str(d.get("closePrice") or "").replace(",", "")
+                    raw_c = str(d.get("compareToPreviousClosePrice") or "0").replace(",", "")
+                    raw_r = str(d.get("fluctuationsRatio") or "0").replace(",", "")
+                    if raw_p:
+                        result = {
+                            "price": float(raw_p),
+                            "change": float(raw_c),
+                            "changePct": float(raw_r),
+                            "marketState": d.get("marketStatus") or "",
+                            "localTradedAt": d.get("localTradedAt") or "",
+                            "source": "NAVER_RT",
+                        }
+                        break
+            except Exception:
+                continue
+
+    if result:
+        try:
+            with get_db() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO quote_cache (symbol, range_key, fetched_at, payload) VALUES (?, ?, ?, ?)",
+                    (rt_key, "rt", now, json.dumps(result)),
+                )
+        except Exception:
+            pass
+    return result
+
+
+def overlay_realtime(payload):
+    rt = fetch_naver_realtime(payload["symbol"])
+    if not rt:
+        return payload
+    out = dict(payload)
+    out["price"] = round(float(rt["price"]), 2)
+    out["change"] = round(float(rt["change"]), 2)
+    out["changePct"] = round(float(rt["changePct"]), 2)
+    out["marketState"] = rt.get("marketState") or out.get("marketState", "")
+    out["localTradedAt"] = rt.get("localTradedAt") or ""
+    out["source"] = rt.get("source") or "NAVER_RT"
+
+    # Re-evaluate signal using the live price as the latest close
+    bars = [dict(b) for b in out.get("bars", [])]
+    if bars:
+        bars[-1]["close"] = out["price"]
+        if out["price"] > bars[-1]["high"]:
+            bars[-1]["high"] = out["price"]
+        if out["price"] < bars[-1]["low"]:
+            bars[-1]["low"] = out["price"]
+        c_list = [b["close"] for b in bars]
+        h_list = [b["high"] for b in bars]
+        l_list = [b["low"] for b in bars]
+        ma5 = calc_sma(c_list, 5)
+        ma20 = calc_sma(c_list, 20)
+        ma60 = calc_sma(c_list, 60)
+        rsi = calc_rsi(c_list, 14)
+        cci = calc_cci(h_list, l_list, c_list, 20)
+        out["bars"] = bars
+        out["ma5"] = ma5
+        out["ma20"] = ma20
+        out["ma60"] = ma60
+        out["rsi"] = rsi
+        out["cci"] = cci
+        out["latest"] = {
+            "ma5": ma5[-1],
+            "ma20": ma20[-1],
+            "ma60": ma60[-1],
+            "rsi": rsi[-1],
+            "cci": cci[-1],
+        }
+        out["eval"] = evaluate_signals(c_list, ma5, ma20, ma60, rsi, cci)
+    return out
+
+
+def summarize(data, name_override=None):
+    return {
+        "symbol": data["symbol"],
+        "name": name_override or data.get("shortName") or data["symbol"],
+        "market": data["market"],
+        "currency": data["currency"],
+        "price": data["price"],
+        "change": data["change"],
+        "changePct": data["changePct"],
+        "marketTime": data.get("marketTime"),
+        "marketState": data.get("marketState", ""),
+        "localTradedAt": data.get("localTradedAt", ""),
+        "source": data.get("source", "YAHOO"),
+        "asOfDate": data["asOfDate"],
+        "latest": data["latest"],
+        "eval": data["eval"],
+    }
+
+
+def load_watchlist_from_state():
+    state_file = os.environ.get("STATE_FILE")
+    if not state_file or not os.path.exists(state_file):
+        return DEFAULT_WATCHLIST
+    try:
+        with open(state_file, "r", encoding="utf-8") as f:
+            state = json.load(f)
+    except Exception:
+        return DEFAULT_WATCHLIST
+
+    items = {}
+    for item in DEFAULT_WATCHLIST:
+        items[item["symbol"]] = dict(item)
+
+    for k, v in state.items():
+        if not k.startswith("sym:"):
+            continue
+        sym = k[4:].strip().upper()
+        try:
+            obj = json.loads(v) if isinstance(v, str) else v
+        except Exception:
+            continue
+        if isinstance(obj, dict) and obj.get("deleted"):
+            items.pop(sym, None)
+        elif isinstance(obj, dict):
+            items[sym] = {
+                "symbol": sym,
+                "name": obj.get("name") or sym,
+                "market": obj.get("market") or ("KR" if sym.endswith((".KS", ".KQ")) else "US"),
+            }
+    return list(items.values())[:16]
+
+
+INDICES = [
+    {"id": "SPX", "name": "S&P 500", "naver": ".INX"},
+    {"id": "NDX", "name": "나스닥", "naver": ".IXIC"},
+    {"id": "DJI", "name": "다우존스", "naver": ".DJI"},
+    {"id": "DXY", "name": "달러 인덱스", "cnbc": ".DXY", "yahoo": "DX-Y.NYB"},
+]
+
+
+def fetch_indices(force=False):
+    now = int(time.time())
+    out = []
+    for idx in INDICES:
+        ck = f"idx|{idx['id']}"
+        stale = None
+        ttl = 10
+        try:
+            with get_db() as conn:
+                row = conn.execute(
+                    "SELECT fetched_at, payload FROM quote_cache WHERE symbol = ?",
+                    (ck,),
+                ).fetchone()
+                if row:
+                    stale = json.loads(row[1])
+                    if not force and (now - row[0]) < ttl:
+                        out.append(stale)
+                        continue
+        except Exception:
+            pass
+
+        item = None
+        if "naver" in idx:
+            try:
+                r = requests.get(
+                    f"https://api.stock.naver.com/index/{idx['naver']}/basic",
+                    headers=HEADERS,
+                    timeout=5,
+                )
+                if r.status_code == 200:
+                    d = r.json()
+                    p_str = str(d.get("closePrice") or "").replace(",", "")
+                    c_str = str(d.get("compareToPreviousClosePrice") or "0").replace(",", "")
+                    pct_str = str(d.get("fluctuationsRatio") or "0").replace(",", "")
+                    if p_str:
+                        item = {
+                            "id": idx["id"],
+                            "name": idx["name"],
+                            "price": float(p_str),
+                            "change": float(c_str),
+                            "changePct": float(pct_str),
+                            "marketState": d.get("marketStatus") or "",
+                        }
+            except Exception:
+                pass
+        if item is None and "cnbc" in idx:
+            try:
+                r = requests.get(
+                    f"https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols={idx['cnbc']}&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json&events=1",
+                    headers=HEADERS,
+                    timeout=5,
+                )
+                if r.status_code == 200:
+                    qlist = (r.json().get("FormattedQuoteResult") or {}).get("FormattedQuote") or []
+                    if qlist:
+                        q = qlist[0]
+                        last_s = str(q.get("last") or "").replace(",", "")
+                        chg_s = str(q.get("change") or "0").replace(",", "").replace("+", "")
+                        pct_s = str(q.get("change_pct") or "0").replace(",", "").replace("%", "").replace("+", "")
+                        if last_s:
+                            st = "OPEN" if q.get("curmktstatus") in ("REG_MKT", "PRE_MKT", "POST_MKT") else "CLOSE"
+                            item = {
+                                "id": idx["id"],
+                                "name": idx["name"],
+                                "price": round(float(last_s), 3),
+                                "change": round(float(chg_s), 3),
+                                "changePct": round(float(pct_s), 2),
+                                "marketState": st,
+                            }
+            except Exception:
+                pass
+        if item is None and "yahoo" in idx:
+            for host in ("query2.finance.yahoo.com", "query1.finance.yahoo.com"):
+                try:
+                    r = requests.get(
+                        f"https://{host}/v8/finance/chart/{idx['yahoo']}?range=5d&interval=1d",
+                        headers=HEADERS,
+                        timeout=5,
+                    )
+                    if r.status_code == 200:
+                        res = r.json().get("chart", {}).get("result") or []
+                        if res:
+                            meta = res[0].get("meta", {})
+                            closes = [c for c in (res[0].get("indicators", {}).get("quote") or [{}])[0].get("close", []) if c is not None]
+                            price = float(meta.get("regularMarketPrice") or (closes[-1] if closes else 0))
+                            prev = float(closes[-2]) if len(closes) >= 2 else float(meta.get("chartPreviousClose") or price)
+                            chg = price - prev
+                            pct = (chg / prev * 100.0) if prev else 0.0
+                            item = {
+                                "id": idx["id"],
+                                "name": idx["name"],
+                                "price": round(price, 3),
+                                "change": round(chg, 3),
+                                "changePct": round(pct, 2),
+                                "marketState": meta.get("marketState") or "",
+                            }
+                            break
+                except Exception:
+                    continue
+
+        if item:
+            try:
+                with get_db() as conn:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO quote_cache (symbol, range_key, fetched_at, payload) VALUES (?, ?, ?, ?)",
+                        (ck, "idx", now, json.dumps(item)),
+                    )
+            except Exception:
+                pass
+            out.append(item)
+        elif stale:
+            out.append(stale)
+        else:
+            out.append({"id": idx["id"], "name": idx["name"], "error": True})
+    return out
+
+
+@app.get("/api/load")
+def api_load():
+    wl = load_watchlist_from_state()
+    items = []
+    for entry in wl:
+        sym = entry["symbol"]
+        try:
+            data = overlay_realtime(fetch_chart(sym, force=False))
+            items.append(summarize(data, entry.get("name")))
+        except Exception as e:
+            items.append(
+                {
+                    "symbol": sym,
+                    "name": entry.get("name") or sym,
+                    "market": entry.get("market") or ("KR" if sym.endswith((".KS", ".KQ")) else "US"),
+                    "error": str(e),
+                }
+            )
+    return jsonify(indices=fetch_indices(force=False), watchlist=items, defaults=DEFAULT_WATCHLIST)
+
+
+@app.get("/api/indices")
+def api_indices():
+    force = request.args.get("force") == "1"
+    return jsonify(indices=fetch_indices(force=force))
+
+
+@app.get("/api/watchlist")
+def api_watchlist():
+    raw = (request.args.get("symbols") or "").strip()
+    force = request.args.get("force") == "1"
+    if raw:
+        symbols = [s.strip().upper() for s in raw.split(",") if s.strip()][:16]
+    else:
+        symbols = [x["symbol"] for x in DEFAULT_WATCHLIST]
+
+    name_map = {x["symbol"]: x["name"] for x in DEFAULT_WATCHLIST}
+    items = []
+    for sym in symbols:
+        try:
+            data = overlay_realtime(fetch_chart(sym, force=force))
+            items.append(summarize(data, name_map.get(sym)))
+        except Exception as e:
+            items.append(
+                {
+                    "symbol": sym,
+                    "name": name_map.get(sym) or sym,
+                    "market": "KR" if sym.endswith((".KS", ".KQ")) else "US",
+                    "error": str(e),
+                }
+            )
+    return jsonify(items=items)
+
+
+@app.get("/api/quote")
+def api_quote():
+    sym = (request.args.get("symbol") or "").strip().upper()
+    if not sym:
+        return jsonify(error="symbol required"), 400
+    interval = "1wk" if request.args.get("interval") == "1wk" else "1d"
+    force = request.args.get("force") == "1"
+    try:
+        data = overlay_realtime(fetch_chart(sym, interval=interval, force=force))
+        data["interval"] = interval
+        return jsonify(data)
+    except Exception as e:
+        return jsonify(error=str(e)), 502
+
+
+@app.get("/api/search")
+def api_search():
+    q = (request.args.get("q") or "").strip()
+    if not q:
+        return jsonify(results=[])
+    results = []
+    # 1. Primary: Naver stock autocomplete (supports Korean & English names + tickers)
+    try:
+        resp = requests.get(
+            "https://ac.stock.naver.com/ac",
+            params={"q": q, "target": "stock"},
+            headers=HEADERS,
+            timeout=6,
+        )
+        if resp.status_code == 200:
+            for item in (resp.json().get("items") or []):
+                nation = item.get("nationCode")
+                if nation not in ("USA", "KOR"):
+                    continue
+                code = str(item.get("code") or "").strip().upper()
+                if not code:
+                    continue
+                tcode = str(item.get("typeCode") or "").upper()
+                if nation == "KOR":
+                    sym = f"{code}.KQ" if "KOSDAQ" in tcode else f"{code}.KS"
+                    market = "KR"
+                else:
+                    sym = code
+                    market = "US"
+                results.append(
+                    {
+                        "symbol": sym,
+                        "name": item.get("name") or sym,
+                        "exchange": item.get("typeName") or tcode or "",
+                        "market": market,
+                    }
+                )
+            if results:
+                return jsonify(results=results[:10])
+    except Exception:
+        pass
+
+    # 2. Fallback: Yahoo search
+    try:
+        resp = None
+        for host in ("query2.finance.yahoo.com", "query1.finance.yahoo.com"):
+            try:
+                url = f"https://{host}/v1/finance/search"
+                r = requests.get(
+                    url,
+                    params={"q": q, "quotesCount": 8, "newsCount": 0},
+                    headers=HEADERS,
+                    timeout=6,
+                )
+                if r.status_code == 200:
+                    resp = r
+                    break
+            except Exception:
+                continue
+        if resp is None:
+            return jsonify(results=[])
+        quotes = resp.json().get("quotes") or []
+        for item in quotes:
+            sym = item.get("symbol")
+            if not sym:
+                continue
+            qtype = item.get("quoteType", "")
+            if qtype not in ("EQUITY", "ETF", "INDEX", ""):
+                continue
+            results.append(
+                {
+                    "symbol": sym,
+                    "name": item.get("shortname") or item.get("longname") or sym,
+                    "exchange": item.get("exchDisp") or item.get("exchange") or "",
+                    "market": "KR" if sym.endswith((".KS", ".KQ")) else "US",
+                }
+            )
+        return jsonify(results=results[:8])
+    except Exception:
+        return jsonify(results=[])
+
+
+@app.route("/")
+def index():
+    return send_from_directory(app.static_folder, "index.html")
+
+
+@app.route("/manifest.json")
+def manifest():
+    return send_from_directory(app.static_folder, "manifest.json")
+
+
+@app.route("/sw.js")
+def sw():
+    return send_from_directory(app.static_folder, "sw.js", mimetype="application/javascript")
+
+
+@app.route("/<path:filename>")
+def static_files(filename):
+    if filename.startswith("api/"):
+        return jsonify(error="not found"), 404
+    return send_from_directory(app.static_folder, filename)
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
