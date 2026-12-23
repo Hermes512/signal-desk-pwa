@@ -2,6 +2,7 @@ import json
 import os
 import sqlite3
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from flask import Flask, jsonify, request, send_from_directory
 import requests
@@ -876,22 +877,25 @@ def fetch_indices(force=False):
 @app.get("/api/load")
 def api_load():
     wl = load_watchlist_from_state()
-    items = []
-    for entry in wl:
+
+    def _load_entry(entry):
         sym = entry["symbol"]
         try:
             data = overlay_realtime(fetch_chart(sym, force=False))
-            items.append(summarize(data, entry.get("name")))
+            return summarize(data, entry.get("name"))
         except Exception as e:
-            items.append(
-                {
-                    "symbol": sym,
-                    "name": entry.get("name") or sym,
-                    "market": entry.get("market") or ("KR" if sym.endswith((".KS", ".KQ")) else "US"),
-                    "error": str(e),
-                }
-            )
-    return jsonify(indices=fetch_indices(force=False), watchlist=items, defaults=DEFAULT_WATCHLIST)
+            return {
+                "symbol": sym,
+                "name": entry.get("name") or sym,
+                "market": entry.get("market") or ("KR" if sym.endswith((".KS", ".KQ")) else "US"),
+                "error": str(e),
+            }
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        idx_fut = ex.submit(fetch_indices, False)
+        items = list(ex.map(_load_entry, wl))
+        indices = idx_fut.result()
+    return jsonify(indices=indices, watchlist=items, defaults=DEFAULT_WATCHLIST)
 
 
 @app.get("/api/indices")
@@ -910,20 +914,22 @@ def api_watchlist():
         symbols = [x["symbol"] for x in DEFAULT_WATCHLIST]
 
     name_map = {x["symbol"]: x["name"] for x in DEFAULT_WATCHLIST}
-    items = []
-    for sym in symbols:
+
+    def _load_one(sym):
         try:
-            data = overlay_realtime(fetch_chart(sym, force=force))
-            items.append(summarize(data, name_map.get(sym)))
+            # Always keep 15m chart OHLCV cached; overlay_realtime fetches fresh live price (5s TTL)
+            data = overlay_realtime(fetch_chart(sym, force=False))
+            return summarize(data, name_map.get(sym))
         except Exception as e:
-            items.append(
-                {
-                    "symbol": sym,
-                    "name": name_map.get(sym) or sym,
-                    "market": "KR" if sym.endswith((".KS", ".KQ")) else "US",
-                    "error": str(e),
-                }
-            )
+            return {
+                "symbol": sym,
+                "name": name_map.get(sym) or sym,
+                "market": "KR" if sym.endswith((".KS", ".KQ")) else "US",
+                "error": str(e),
+            }
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        items = list(ex.map(_load_one, symbols))
     return jsonify(items=items)
 
 
