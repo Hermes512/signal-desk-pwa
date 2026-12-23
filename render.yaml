@@ -2,6 +2,7 @@ services:
   - type: web
     name: signal-desk-pwa
     runtime: python
+    plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn app:app --workers 2 --timeout 60
     envVars:
