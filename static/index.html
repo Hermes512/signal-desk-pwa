@@ -2992,11 +2992,25 @@ html, body {
           CCI 과매도·과매수 도달
         </label>
       </div>
+      <div class="field-group" id="pushBox" style="border-top:1px solid var(--border);padding-top:10px;margin-top:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <label class="field-label" style="margin:0;">휴대폰 웹 푸시 알림 (PWA)</label>
+          <span class="sent-pill" id="pushStatusPill">확인 중</span>
+        </div>
+        <div style="font-size:12px;color:var(--ink-muted);margin:6px 0 8px;line-height:1.45;">
+          안드로이드 Chrome에서 켜 두면 앱을 닫아도 조건 도달 시 휴대폰 상단바로 바로 알림이 와요.
+        </div>
+        <div class="btn-row" style="margin-top:4px;">
+          <button type="button" class="btn primary" id="pushToggleBtn">알림 켜기</button>
+          <button type="button" class="btn" id="pushTestBtn">테스트 알림</button>
+        </div>
+      </div>
       <div class="btn-row">
         <button type="button" class="btn" id="cResetBtn">기본값 (30/70, ±100)</button>
         <button type="button" class="btn primary" id="cSaveBtn">저장</button>
       </div>
     `);
+    bindPushControls(sheet);
     sheet.querySelector("#cResetBtn").addEventListener("click", () => {
       sSet("cfg:rsi_low", 30);
       sSet("cfg:rsi_high", 70);
@@ -3021,10 +3035,157 @@ html, body {
       sSet("cfg:alert_rsi", sheet.querySelector("#aRsi").checked ? "1" : "0");
       sSet("cfg:alert_cci", sheet.querySelector("#aCci").checked ? "1" : "0");
       startAutoRefresh();
+      syncPushConfig().catch(() => {});
       closeSheet();
       renderList();
       updateStatusLine();
     });
+  }
+
+  function urlB64ToUint8Array(base64String) {
+    const pad = "=".repeat((4 - (base64String.length % 4)) % 4);
+    const b64 = (base64String + pad).replace(/-/g, "+").replace(/_/g, "/");
+    const raw = atob(b64);
+    const arr = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+    return arr;
+  }
+
+  function collectPushConfig() {
+    const cfg = getCfg();
+    const ac = getAlertCfg();
+    const defs = getWatchlistDefs();
+    const targets = {};
+    defs.forEach(d => {
+      const b = sGet("alert:buy:" + d.symbol);
+      const s = sGet("alert:sell:" + d.symbol);
+      if (b || s) targets[d.symbol] = { buy: b ? Number(b) : null, sell: s ? Number(s) : null };
+    });
+    return {
+      enabled: ac.enabled,
+      ma: ac.ma,
+      rsi: ac.rsi,
+      cci: ac.cci,
+      rsiLow: cfg.rsiLow,
+      rsiHigh: cfg.rsiHigh,
+      cciLow: cfg.cciLow,
+      cciHigh: cfg.cciHigh,
+      symbols: defs.map(d => d.symbol),
+      targets
+    };
+  }
+
+  async function syncPushConfig() {
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return;
+    await fetch("api/push/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subscription: sub.toJSON(), config: collectPushConfig() })
+    });
+  }
+
+  async function bindPushControls(container) {
+    const pill = container.querySelector("#pushStatusPill");
+    const tog = container.querySelector("#pushToggleBtn");
+    const tst = container.querySelector("#pushTestBtn");
+    if (!pill || !tog || !tst) return;
+
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      pill.textContent = "브라우저 미지원";
+      tog.disabled = true;
+      tst.disabled = true;
+      return;
+    }
+
+    async function refreshState() {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        pill.textContent = "활성 ✓";
+        pill.className = "sent-pill good";
+        tog.textContent = "알림 끄기";
+        tog.className = "btn danger";
+        tst.disabled = false;
+      } else {
+        pill.textContent = Notification.permission === "denied" ? "권한 차단됨" : "꺼짐";
+        pill.className = "sent-pill";
+        tog.textContent = "알림 켜기";
+        tog.className = "btn primary";
+        tst.disabled = true;
+      }
+    }
+
+    tog.addEventListener("click", async () => {
+      tog.disabled = true;
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const cur = await reg.pushManager.getSubscription();
+        if (cur) {
+          await fetch("api/push/unsubscribe", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ endpoint: cur.endpoint })
+          }).catch(() => {});
+          await cur.unsubscribe();
+        } else {
+          const perm = await Notification.requestPermission();
+          if (perm !== "granted") {
+            pill.textContent = "권한 필요";
+            return;
+          }
+          const kr = await fetch("api/push/public-key");
+          const kd = await kr.json();
+          if (!kd.publicKey) {
+            pill.textContent = "서버 준비 중";
+            return;
+          }
+          const sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlB64ToUint8Array(kd.publicKey)
+          });
+          await fetch("api/push/subscribe", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ subscription: sub.toJSON(), config: collectPushConfig() })
+          });
+          await fetch("api/push/test", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ subscription: sub.toJSON() })
+          }).catch(() => {});
+        }
+      } catch (e) {
+        pill.textContent = "연결 오류";
+      } finally {
+        tog.disabled = false;
+        refreshState().catch(() => {});
+      }
+    });
+
+    tst.addEventListener("click", async () => {
+      tst.disabled = true;
+      const old = tst.textContent;
+      tst.textContent = "발송 중…";
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        const r = await fetch("api/push/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ subscription: sub ? sub.toJSON() : null })
+        });
+        tst.textContent = r.ok ? "보냈어요 ✓" : "실패";
+      } catch (_) {
+        tst.textContent = "실패";
+      } finally {
+        setTimeout(() => { tst.textContent = old; tst.disabled = false; }, 1600);
+      }
+    });
+
+    refreshState().catch(() => {});
   }
 
   // Controls

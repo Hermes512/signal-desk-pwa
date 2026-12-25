@@ -1,4 +1,4 @@
-const CACHE = "signal-desk-v1";
+const CACHE = "signal-desk-v2";
 const SHELL = ["/", "/manifest.json", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", e => {
@@ -28,5 +28,38 @@ self.addEventListener("fetch", e => {
         return res;
       })
       .catch(() => caches.match(e.request))
+  );
+});
+
+self.addEventListener("push", e => {
+  let data = { title: "시그널 데스크", body: "새 주식 시그널이 도착했어요.", url: "/" };
+  try {
+    if (e.data) data = Object.assign(data, e.data.json());
+  } catch (_) {
+    if (e.data) data.body = e.data.text();
+  }
+  e.waitUntil(
+    self.registration.showNotification(data.title || "시그널 데스크", {
+      body: data.body || "",
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      tag: data.tag || "signal-desk-alert",
+      renotify: true,
+      vibrate: [120, 60, 120],
+      data: { url: data.url || "/" }
+    })
+  );
+});
+
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  const targetUrl = (e.notification.data && e.notification.data.url) || "/";
+  e.waitUntil(
+    clients.matchAll({ type: "window", includeUncontrolled: true }).then(list => {
+      for (const c of list) {
+        if (c.url.includes(self.location.origin) && "focus" in c) return c.focus();
+      }
+      if (clients.openWindow) return clients.openWindow(targetUrl);
+    })
   );
 });

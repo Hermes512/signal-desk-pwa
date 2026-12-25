@@ -1930,6 +1930,251 @@ def api_search():
         return jsonify(results=[])
 
 
+# ── Web Push (VAPID) Notifications ──
+import base64 as _b64
+
+try:
+    from pywebpush import webpush, WebPushException
+    from cryptography.hazmat.primitives.asymmetric import ec as _ec
+    from cryptography.hazmat.primitives import serialization as _ser
+    HAS_WEBPUSH = True
+except Exception:
+    HAS_WEBPUSH = False
+
+
+def _ensure_push_tables():
+    with get_db() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS push_meta (k TEXT PRIMARY KEY, v TEXT)")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, sub_json TEXT, cfg_json TEXT, updated_at INTEGER)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS push_sent (dedup_key TEXT PRIMARY KEY, sent_at INTEGER)"
+        )
+
+
+def _b64u(raw: bytes) -> str:
+    return _b64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _get_vapid_keys():
+    env_pub = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
+    env_priv = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
+    if env_pub and env_priv:
+        return env_pub, env_priv
+    _ensure_push_tables()
+    with get_db() as conn:
+        r_pub = conn.execute("SELECT v FROM push_meta WHERE k='vapid_pub'").fetchone()
+        r_priv = conn.execute("SELECT v FROM push_meta WHERE k='vapid_priv'").fetchone()
+        if r_pub and r_priv:
+            return r_pub[0], r_priv[0]
+        if not HAS_WEBPUSH:
+            return "", ""
+        priv_key = _ec.generate_private_key(_ec.SECP256R1())
+        pub_bytes = priv_key.public_key().public_bytes(
+            _ser.Encoding.X962, _ser.PublicFormat.UncompressedPoint
+        )
+        priv_num = priv_key.private_numbers().private_value.to_bytes(32, "big")
+        pub_b64 = _b64u(pub_bytes)
+        priv_b64 = _b64u(priv_num)
+        conn.execute("INSERT OR REPLACE INTO push_meta (k, v) VALUES ('vapid_pub', ?)", (pub_b64,))
+        conn.execute("INSERT OR REPLACE INTO push_meta (k, v) VALUES ('vapid_priv', ?)", (priv_b64,))
+        return pub_b64, priv_b64
+
+
+def _send_web_push(sub_dict, payload):
+    if not HAS_WEBPUSH:
+        return False, "pywebpush not installed"
+    pub, priv = _get_vapid_keys()
+    if not priv:
+        return False, "vapid key missing"
+    claims = {"sub": os.environ.get("VAPID_SUBJECT", "mailto:signal-desk@pickle.local")}
+    try:
+        webpush(
+            subscription_info=sub_dict,
+            data=json.dumps(payload, ensure_ascii=False),
+            vapid_private_key=priv,
+            vapid_claims=claims,
+            timeout=10,
+        )
+        return True, "ok"
+    except WebPushException as e:
+        code = getattr(getattr(e, "response", None), "status_code", 0)
+        if code in (404, 410):
+            try:
+                _ensure_push_tables()
+                with get_db() as conn:
+                    conn.execute("DELETE FROM push_subs WHERE endpoint=?", (sub_dict.get("endpoint", ""),))
+            except Exception:
+                pass
+        return False, f"push_error_{code}"
+    except Exception as e:
+        return False, str(e)
+
+
+@app.route("/api/push/public-key")
+def api_push_public_key():
+    if not HAS_WEBPUSH:
+        return jsonify(enabled=False, error="pywebpush unavailable"), 503
+    pub, _ = _get_vapid_keys()
+    return jsonify(enabled=bool(pub), publicKey=pub)
+
+
+@app.route("/api/push/subscribe", methods=["POST"])
+def api_push_subscribe():
+    _ensure_push_tables()
+    body = request.get_json(silent=True) or {}
+    sub = body.get("subscription") or {}
+    ep = sub.get("endpoint")
+    if not ep:
+        return jsonify(ok=False, error="missing endpoint"), 400
+    cfg = body.get("config") or {}
+    with get_db() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO push_subs (endpoint, sub_json, cfg_json, updated_at) VALUES (?, ?, ?, ?)",
+            (ep, json.dumps(sub), json.dumps(cfg, ensure_ascii=False), int(time.time())),
+        )
+    return jsonify(ok=True)
+
+
+@app.route("/api/push/unsubscribe", methods=["POST"])
+def api_push_unsubscribe():
+    _ensure_push_tables()
+    body = request.get_json(silent=True) or {}
+    ep = body.get("endpoint") or ""
+    if ep:
+        with get_db() as conn:
+            conn.execute("DELETE FROM push_subs WHERE endpoint=?", (ep,))
+    return jsonify(ok=True)
+
+
+@app.route("/api/push/test", methods=["POST"])
+def api_push_test():
+    _ensure_push_tables()
+    body = request.get_json(silent=True) or {}
+    sub = body.get("subscription")
+    if sub and sub.get("endpoint"):
+        ok, msg = _send_web_push(
+            sub,
+            {"title": "시그널 데스크 알림 연결 완료", "body": "이제 조건 도달 시 휴대폰 상단바로 바로 알려 드릴게요.", "tag": "sd-test", "url": "/"},
+        )
+        return jsonify(ok=ok, message=msg), (200 if ok else 500)
+    with get_db() as conn:
+        rows = conn.execute("SELECT sub_json FROM push_subs").fetchall()
+    sent = 0
+    for (sj,) in rows:
+        ok, _ = _send_web_push(
+            json.loads(sj),
+            {"title": "시그널 데스크 알림 테스트", "body": "휴대폰 웹 푸시가 정상 작동 중이에요.", "tag": "sd-test", "url": "/"},
+        )
+        if ok:
+            sent += 1
+    return jsonify(ok=sent > 0, sent=sent)
+
+
+@app.route("/api/push/check", methods=["GET", "POST"])
+def api_push_check():
+    _ensure_push_tables()
+    now = int(time.time())
+    with get_db() as conn:
+        rows = conn.execute("SELECT endpoint, sub_json, cfg_json FROM push_subs").fetchall()
+    if not rows:
+        return jsonify(ok=True, subscribers=0, sent=0, alerts=[])
+
+    # Collect unique symbols across subscribers
+    all_syms = set()
+    parsed = []
+    for ep, sj, cj in rows:
+        sub = json.loads(sj)
+        cfg = json.loads(cj or "{}")
+        syms = cfg.get("symbols") or [d["symbol"] for d in DEFAULT_WATCHLIST]
+        all_syms.update(syms)
+        parsed.append((ep, sub, cfg, syms))
+
+    # Fetch live signals in parallel
+    quotes = {}
+    def _q(sym):
+        try:
+            d = build_quote(sym, interval="1d", force=True)
+            if d and not d.get("error"):
+                return sym, d
+        except Exception:
+            pass
+        return sym, None
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        for sym, d in ex.map(_q, list(all_syms)):
+            if d:
+                quotes[sym] = d
+
+    day_key = time.strftime("%Y-%m-%d", time.gmtime(now + 9 * 3600))
+    total_sent = 0
+    all_alerts = []
+    with get_db() as conn:
+        for ep, sub, cfg, syms in parsed:
+            if cfg.get("enabled") is False:
+                continue
+            rsi_low = float(cfg.get("rsiLow", 30))
+            rsi_high = float(cfg.get("rsiHigh", 70))
+            cci_low = float(cfg.get("cciLow", -100))
+            cci_high = float(cfg.get("cciHigh", 100))
+            use_ma = cfg.get("ma", True)
+            use_rsi = cfg.get("rsi", True)
+            use_cci = cfg.get("cci", True)
+            targets = cfg.get("targets") or {}
+            hits = []
+            for sym in syms:
+                d = quotes.get(sym)
+                if not d:
+                    continue
+                lt = d.get("latest") or {}
+                ev = d.get("eval") or {}
+                p = d.get("price")
+                name = d.get("name") or sym
+                cur = "₩" if d.get("currency") == "KRW" else "$"
+                p_str = f"{cur}{p:,.0f}" if d.get("currency") == "KRW" else f"{cur}{p:,.2f}"
+                if use_ma and ev.get("ma_cross") in ("golden_5_20", "dead_5_20"):
+                    lbl = "골든크로스" if ev["ma_cross"] == "golden_5_20" else "데드크로스"
+                    hits.append((f"{sym}:ma:{ev['ma_cross']}:{day_key}", f"{name} {lbl} ({p_str})"))
+                if use_rsi and lt.get("rsi") is not None:
+                    if lt["rsi"] <= rsi_low:
+                        hits.append((f"{sym}:rsi_low:{day_key}", f"{name} RSI 과매도 {lt['rsi']:.1f} ({p_str})"))
+                    elif lt["rsi"] >= rsi_high:
+                        hits.append((f"{sym}:rsi_high:{day_key}", f"{name} RSI 과매수 {lt['rsi']:.1f} ({p_str})"))
+                if use_cci and lt.get("cci") is not None:
+                    if lt["cci"] <= cci_low:
+                        hits.append((f"{sym}:cci_low:{day_key}", f"{name} CCI 과매도 {lt['cci']:.0f} ({p_str})"))
+                    elif lt["cci"] >= cci_high:
+                        hits.append((f"{sym}:cci_high:{day_key}", f"{name} CCI 과매수 {lt['cci']:.0f} ({p_str})"))
+                tg = targets.get(sym) or {}
+                if tg.get("buy") and p is not None and float(p) <= float(tg["buy"]):
+                    hits.append((f"{sym}:tbuy:{tg['buy']}:{day_key}", f"{name} 매수 목표가 도달 ({p_str})"))
+                if tg.get("sell") and p is not None and float(p) >= float(tg["sell"]):
+                    hits.append((f"{sym}:tsell:{tg['sell']}:{day_key}", f"{name} 매도 목표가 도달 ({p_str})"))
+
+            new_msgs = []
+            for dk, msg in hits:
+                full_dk = f"{ep[-20:]}|{dk}"
+                seen = conn.execute("SELECT 1 FROM push_sent WHERE dedup_key=?", (full_dk,)).fetchone()
+                if not seen:
+                    conn.execute("INSERT OR REPLACE INTO push_sent (dedup_key, sent_at) VALUES (?, ?)", (full_dk, now))
+                    new_msgs.append(msg)
+            if new_msgs:
+                all_alerts.extend(new_msgs)
+                ok, _ = _send_web_push(
+                    sub,
+                    {
+                        "title": f"시그널 데스크 알림 ({len(new_msgs)}건)",
+                        "body": " · ".join(new_msgs[:3]) + (f" 외 {len(new_msgs)-3}건" if len(new_msgs) > 3 else ""),
+                        "tag": f"sd-{day_key}",
+                        "url": "/",
+                    },
+                )
+                if ok:
+                    total_sent += 1
+    return jsonify(ok=True, subscribers=len(parsed), sent=total_sent, alerts=all_alerts)
+
+
 @app.route("/")
 def index():
     return send_from_directory(app.static_folder, "index.html")
