@@ -1197,6 +1197,65 @@ html, body {
 .st-box { background: var(--bg); border: 1px solid var(--border-soft); border-radius: 9px; padding: 8px 10px; margin-top: 6px; }
 .st-k { font-size: 10.5px; font-weight: 700; color: var(--ink-muted); }
 .st-v { font-size: 12px; font-weight: 700; color: var(--ink); margin-top: 2px; }
+
+/* ── Main 4-Tab Bar & Ticker Chips ── */
+.main-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 4px;
+  margin-bottom: 12px;
+}
+.main-tab {
+  min-height: 38px;
+  border-radius: 9px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.main-tab.active {
+  background: var(--bg);
+  color: var(--ink);
+  border-color: var(--ink);
+}
+.sym-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0 10px;
+  min-width: 0;
+  scrollbar-width: none;
+}
+.sym-chips::-webkit-scrollbar { display: none; }
+.sym-chip {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  min-height: 34px;
+  white-space: nowrap;
+}
+.sym-chip.active {
+  background: #F8FAFC;
+  color: #0F172A;
+  border-color: #F8FAFC;
+}
+.tab-pane { display: none; min-width: 0; }
+.tab-pane.active { display: block; }
 </style>
 <meta name="theme-color" content="#0D1117">
 <meta name="mobile-web-app-capable" content="yes">
@@ -1220,55 +1279,76 @@ html, body {
     </div>
   </header>
 
-  <section class="idx-grid" id="idxStrip" aria-label="주요 지수">
-    <div class="idx-card"><div class="idx-name">S&amp;P 500</div><div class="idx-val">-</div><div class="idx-chg flat">-</div></div>
-    <div class="idx-card"><div class="idx-name">나스닥</div><div class="idx-val">-</div><div class="idx-chg flat">-</div></div>
-    <div class="idx-card"><div class="idx-name">다우존스</div><div class="idx-val">-</div><div class="idx-chg flat">-</div></div>
-    <div class="idx-card"><div class="idx-name">달러 인덱스</div><div class="idx-val">-</div><div class="idx-chg flat">-</div></div>
-  </section>
-
-  <section class="sent-card" id="sentCard" aria-label="시장 온도계">
-    <div class="sent-head">
-      <span class="sent-title">시장 온도계</span>
-      <span class="sent-time">불러오는 중…</span>
-    </div>
-  </section>
-
-  <section class="sent-card" id="fg6Card" aria-label="공포탐욕 지수">
-    <div class="sent-head">
-      <span class="sent-title">공포탐욕 지수</span>
-      <span class="sent-time">불러오는 중…</span>
-    </div>
-  </section>
-
-  <div class="alert-banner" id="alertBanner" role="button" tabindex="0"></div>
-
-  <section class="summary-grid" aria-label="신호 요약">
-    <button type="button" class="sum-card" data-qfilter="buy">
-      <div class="sum-label">매수 참고</div>
-      <div class="sum-val buy" id="cntBuy">0</div>
-    </button>
-    <button type="button" class="sum-card" data-qfilter="neutral">
-      <div class="sum-label">중립·관망</div>
-      <div class="sum-val neutral" id="cntNeutral">0</div>
-    </button>
-    <button type="button" class="sum-card" data-qfilter="sell">
-      <div class="sum-label">매도 참고</div>
-      <div class="sum-val sell" id="cntSell">0</div>
-    </button>
-  </section>
-
-  <nav class="filters" aria-label="종목 필터">
-    <button type="button" class="filter-btn active" data-filter="all">전체</button>
-    <button type="button" class="filter-btn" data-filter="US">미국장</button>
-    <button type="button" class="filter-btn" data-filter="KR">한국장</button>
-    <button type="button" class="filter-btn" data-filter="buy">매수 참고</button>
-    <button type="button" class="filter-btn" data-filter="sell">매도 참고</button>
+  <nav class="main-tabs" aria-label="주요 화면 탭">
+    <button type="button" class="main-tab active" data-mtab="overview">종합</button>
+    <button type="button" class="main-tab" data-mtab="chart">차트</button>
+    <button type="button" class="main-tab" data-mtab="macro">매크로·심리</button>
+    <button type="button" class="main-tab" data-mtab="score">스코어</button>
   </nav>
 
-  <main class="list" id="stockList">
-    <div class="empty-box">시세를 불러오는 중이에요…</div>
-  </main>
+  <div class="tab-pane active" id="paneOverview">
+    <section class="idx-grid" id="idxStrip" aria-label="주요 지수">
+      <div class="idx-card"><div class="idx-name">S&amp;P 500</div><div class="idx-val">-</div><div class="idx-chg flat">-</div></div>
+      <div class="idx-card"><div class="idx-name">나스닥</div><div class="idx-val">-</div><div class="idx-chg flat">-</div></div>
+      <div class="idx-card"><div class="idx-name">다우존스</div><div class="idx-val">-</div><div class="idx-chg flat">-</div></div>
+      <div class="idx-card"><div class="idx-name">달러 인덱스</div><div class="idx-val">-</div><div class="idx-chg flat">-</div></div>
+    </section>
+
+    <div class="alert-banner" id="alertBanner" role="button" tabindex="0"></div>
+
+    <section class="summary-grid" aria-label="신호 요약">
+      <button type="button" class="sum-card" data-qfilter="buy">
+        <div class="sum-label">매수 참고</div>
+        <div class="sum-val buy" id="cntBuy">0</div>
+      </button>
+      <button type="button" class="sum-card" data-qfilter="neutral">
+        <div class="sum-label">중립·관망</div>
+        <div class="sum-val neutral" id="cntNeutral">0</div>
+      </button>
+      <button type="button" class="sum-card" data-qfilter="sell">
+        <div class="sum-label">매도 참고</div>
+        <div class="sum-val sell" id="cntSell">0</div>
+      </button>
+    </section>
+
+    <nav class="filters" aria-label="종목 필터">
+      <button type="button" class="filter-btn active" data-filter="all">전체</button>
+      <button type="button" class="filter-btn" data-filter="US">미국장</button>
+      <button type="button" class="filter-btn" data-filter="KR">한국장</button>
+      <button type="button" class="filter-btn" data-filter="buy">매수 참고</button>
+      <button type="button" class="filter-btn" data-filter="sell">매도 참고</button>
+    </nav>
+
+    <main class="list" id="stockList">
+      <div class="empty-box">시세를 불러오는 중이에요…</div>
+    </main>
+  </div>
+
+  <div class="tab-pane" id="paneChart">
+    <div class="sym-chips" id="chartChips"></div>
+    <div id="tabChartBody"><div class="empty-box">종목 차트를 불러오는 중…</div></div>
+  </div>
+
+  <div class="tab-pane" id="paneMacro">
+    <section class="sent-card" id="sentCard" aria-label="시장 온도계">
+      <div class="sent-head">
+        <span class="sent-title">시장 온도계</span>
+        <span class="sent-time">불러오는 중…</span>
+      </div>
+    </section>
+
+    <section class="sent-card" id="fg6Card" aria-label="공포탐욕 지수">
+      <div class="sent-head">
+        <span class="sent-title">공포탐욕 지수</span>
+        <span class="sent-time">불러오는 중…</span>
+      </div>
+    </section>
+  </div>
+
+  <div class="tab-pane" id="paneScore">
+    <div class="sym-chips" id="scoreChips"></div>
+    <div id="tabScoreBody"><div class="empty-box">종목 스코어카드를 불러오는 중…</div></div>
+  </div>
 
   <div class="disclaimer">
     네이버 증권 실시간 시세·일봉(미국·한국장, API 키 불필요)과 MA·RSI·CCI 지표를 결합한 참고용 시그널이에요. 투자 판단의 책임은 본인에게 있습니다.
@@ -2798,6 +2878,209 @@ html, body {
   else refreshIndices(false);
   let fg6Asset = "NDX";
   const fg6Cache = {};
+  let activeMainTab = "overview";
+  let tabSymbol = (items && items[0] && items[0].symbol) || "NVDA";
+  let tabTf = "1d";
+  const tabQuoteCache = {};
+
+  function renderTickerChips(containerId) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    const defs = getWatchlistDefs();
+    if (!defs.find(d => d.symbol === tabSymbol) && defs.length) tabSymbol = defs[0].symbol;
+    el.innerHTML = defs.map(d => `<button type="button" class="sym-chip ${d.symbol === tabSymbol ? "active" : ""}" data-tchip="${esc(d.symbol)}">${esc(d.name)}</button>`).join("");
+    el.querySelectorAll("[data-tchip]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        tabSymbol = btn.dataset.tchip;
+        renderTickerChips("chartChips");
+        renderTickerChips("scoreChips");
+        if (activeMainTab === "chart") loadTabQuote(tabSymbol, tabTf, "chart");
+        if (activeMainTab === "score") loadTabQuote(tabSymbol, "1d", "score");
+      });
+    });
+  }
+
+  async function loadTabQuote(symbol, interval, target) {
+    const ck = `${symbol}|${interval}`;
+    const bodyEl = document.getElementById(target === "chart" ? "tabChartBody" : "tabScoreBody");
+    if (!bodyEl) return;
+    if (!tabQuoteCache[ck]) {
+      bodyEl.innerHTML = `<div class="empty-box">${esc(symbol.replace(".KS","").replace(".KQ",""))} 데이터를 불러오는 중…</div>`;
+      try {
+        const r = await fetch(`api/quote?symbol=${encodeURIComponent(symbol)}&interval=${interval}`);
+        const raw = await r.json();
+        if (raw.error) throw new Error(raw.error);
+        tabQuoteCache[ck] = reevalItem(raw);
+      } catch (e) {
+        bodyEl.innerHTML = `<div class="empty-box">불러오지 못했어요. 다시 시도해 주세요.</div>`;
+        return;
+      }
+    }
+    const data = tabQuoteCache[ck];
+    if (target === "chart") renderTabChart(bodyEl, data, symbol, interval);
+    else renderTabScore(bodyEl, data, symbol);
+  }
+
+  function renderTabChart(el, data, symbol, tf) {
+    const cfg = getCfg();
+    const tfLabel = tf === "1mo" ? "월봉" : (tf === "1wk" ? "주봉" : "일봉");
+    const cciAll = (data.cci || []).filter(v => v != null);
+    const cciMin = Math.min(-180, ...cciAll);
+    const cciMax = Math.max(180, ...cciAll);
+    const pro = renderProChart(data);
+    const recentSigs = (data.signalMarkers || []).slice().reverse().slice(0, 5);
+    const chgCls = data.changePct > 0 ? "up" : data.changePct < 0 ? "down" : "flat";
+    const sign = data.changePct > 0 ? "+" : "";
+    el.innerHTML = `
+      <div class="tm-card">
+        <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px;">
+          <div>
+            <strong style="font-size:17px;">${esc(symbol.replace(".KS","").replace(".KQ",""))}</strong>
+            <span class="price" style="font-size:17px;margin-left:6px;">${fmtPrice(data.price, data.currency)}</span>
+            <span class="chg ${chgCls}" style="margin-left:4px;">${sign}${Number(data.changePct).toFixed(2)}%</span>
+          </div>
+          <span class="sig-badge ${data.eval.signal}">${esc(data.eval.label)}</span>
+        </div>
+        <div class="ch-row">
+          <button type="button" class="ch-pill ${tf === "1d" ? "active" : ""}" data-ttf="1d">일봉</button>
+          <button type="button" class="ch-pill ${tf === "1wk" ? "active" : ""}" data-ttf="1wk">주봉</button>
+          <button type="button" class="ch-pill ${tf === "1mo" ? "active" : ""}" data-ttf="1mo">월봉</button>
+        </div>
+        <div class="ch-row">
+          <span class="ch-lbl">기간</span>
+          <button type="button" class="ch-pill ${chState.range === 60 ? "active" : ""}" data-tcr="60">60봉</button>
+          <button type="button" class="ch-pill ${chState.range === 120 ? "active" : ""}" data-tcr="120">120봉</button>
+          <button type="button" class="ch-pill ${chState.range === 250 ? "active" : ""}" data-tcr="250">250봉</button>
+          <button type="button" class="ch-pill ${chState.range === 0 ? "active" : ""}" data-tcr="0">전체</button>
+        </div>
+        <div class="ch-row">
+          <span class="ch-lbl">표시</span>
+          <button type="button" class="ch-pill ${chState.showMa ? "active" : ""}" data-tct="showMa">이동평균</button>
+          <button type="button" class="ch-pill ${chState.showBb ? "active" : ""}" data-tct="showBb">볼린저</button>
+          <button type="button" class="ch-pill ${chState.showSig ? "active" : ""}" data-tct="showSig">신호</button>
+          <button type="button" class="ch-pill ${chState.showLvl ? "active" : ""}" data-tct="showLvl">기준선</button>
+          <button type="button" class="ch-pill ${chState.isLog ? "active" : ""}" data-tct="isLog">로그</button>
+        </div>
+        <div id="tabProWrap">${pro.svg}</div>
+        <div class="ch-nav">
+          <div class="ch-nav-btns">
+            <button type="button" class="ch-nav-btn" id="tChPrev">◀ 과거</button>
+            <button type="button" class="ch-nav-btn" id="tChNext">최근 ▶</button>
+            <button type="button" class="ch-nav-btn" id="tChIn">+</button>
+            <button type="button" class="ch-nav-btn" id="tChOut">−</button>
+          </div>
+          <span class="tm-sub" id="tChRange">${esc(pro.rangeText)}</span>
+        </div>
+        <div class="ma-legend" style="margin-top:6px;flex-wrap:wrap;">
+          <span style="color:#F59E0B">— MA5</span><span style="color:#22D3EE">— MA20</span><span style="color:#A855F7">— MA60</span><span style="color:#CBD5E1">┈ MA100</span><span style="color:#EF4444">■ 상승</span><span style="color:#3B82F6">■ 하락</span>
+        </div>
+      </div>
+      <div class="chart-panel">
+        <div class="chart-head"><span>RSI (14) — 현재 ${data.latest.rsi != null ? data.latest.rsi.toFixed(1) : "-"}</span><span>${cfg.rsiLow} 이하 매수 / ${cfg.rsiHigh} 이상 매도</span></div>
+        ${renderBandChart(data.rsi, cfg.rsiLow, cfg.rsiHigh, 0, 100, "#F59E0B")}
+      </div>
+      <div class="chart-panel">
+        <div class="chart-head"><span>CCI (20) — 현재 ${data.latest.cci != null ? data.latest.cci.toFixed(1) : "-"}</span><span>${cfg.cciLow} 이하 / +${cfg.cciHigh} 이상</span></div>
+        ${renderBandChart(data.cci, cfg.cciLow, cfg.cciHigh, cciMin, cciMax, "#22D3EE")}
+      </div>
+      ${recentSigs.length ? `<div class="tm-card"><div class="tm-head"><span class="tm-title">최근 타점 신호</span><span class="tm-sub">${tfLabel} 기준</span></div><div class="sig-hist-list">${recentSigs.map(s => `<div class="sig-hist-row"><div><span class="sig-tag ${s.kind}">${esc(s.label)}</span> <span class="tm-sub" style="margin-left:6px;">${esc(s.date)}</span></div><strong style="font-family:var(--font-mono);">${fmtPrice(s.price, data.currency)}</strong></div>`).join("")}</div></div>` : ""}
+    `;
+    const redraw = () => {
+      const p = renderProChart(data);
+      el.querySelector("#tabProWrap").innerHTML = p.svg;
+      el.querySelector("#tChRange").textContent = p.rangeText;
+    };
+    el.querySelectorAll("[data-ttf]").forEach(b => b.addEventListener("click", () => { tabTf = b.dataset.ttf; chState.offset = 0; loadTabQuote(symbol, tabTf, "chart"); }));
+    el.querySelectorAll("[data-tcr]").forEach(b => b.addEventListener("click", () => { chState.range = Number(b.dataset.tcr); chState.offset = 0; el.querySelectorAll("[data-tcr]").forEach(x => x.classList.toggle("active", x === b)); redraw(); }));
+    el.querySelectorAll("[data-tct]").forEach(b => b.addEventListener("click", () => { const k = b.dataset.tct; chState[k] = !chState[k]; b.classList.toggle("active", chState[k]); redraw(); }));
+    el.querySelector("#tChPrev").addEventListener("click", () => { chState.offset += Math.max(10, Math.round((chState.range || data.bars.length) * 0.25)); redraw(); });
+    el.querySelector("#tChNext").addEventListener("click", () => { chState.offset = Math.max(0, chState.offset - Math.max(10, Math.round((chState.range || data.bars.length) * 0.25))); redraw(); });
+    el.querySelector("#tChIn").addEventListener("click", () => { const cur = chState.range === 0 ? data.bars.length : chState.range; chState.range = Math.max(25, Math.round(cur * 0.72)); redraw(); });
+    el.querySelector("#tChOut").addEventListener("click", () => { const cur = chState.range === 0 ? data.bars.length : chState.range; const nx = Math.min(data.bars.length, Math.round(cur * 1.4)); chState.range = nx >= data.bars.length ? 0 : nx; redraw(); });
+  }
+
+  function renderTabScore(el, data, symbol) {
+    const tm = data.timing;
+    if (!tm) { el.innerHTML = `<div class="empty-box">스코어 데이터가 없어요.</div>`; return; }
+    const c = data.currency;
+    const vCls = v => v === "매수" ? "buy" : (v === "회피" ? "sell" : "wait");
+    const r = 22, circ = 2 * Math.PI * r, off = circ * (1 - tm.agreementPct / 100);
+    const stroke = tm.consensus === "매수" ? "#10B981" : (tm.consensus === "회피" ? "#EF4444" : "#F59E0B");
+    const styles = {
+      trend: { title: "추세추종형", fit: tm.aboveMa100 ? 86 : 42, sit: tm.aboveMa100 ? "100일선 상회 · 상승 추세 유지" : "100일선 하회 · 추세 전환 확인 대기", ent: `${fmtPrice(tm.breakout, c)} 상단 돌파 안착 시 분할`, stp: `${fmtPrice(tm.entry1, c)} 이탈 시 비중 축소`, tgt: `${fmtPrice(tm.target1, c)} 이상 추세 홀딩` },
+      contrarian: { title: "역발상 분할형", fit: tm.buyMet >= 2 ? 90 : (data.latest.rsi <= 40 ? 74 : 48), sit: `RSI ${data.latest.rsi != null ? data.latest.rsi.toFixed(1) : "-"} · 매수 조건 ${tm.buyMet}/4 충족`, ent: `${fmtPrice(tm.entry1, c)} 부근 1차 · ${fmtPrice(tm.support2, c)} 2차 분할`, stp: `${fmtPrice(tm.stopLoss, c)} 종가 이탈 시 정리`, tgt: `${fmtPrice(tm.target1, c)} 반등 시 절반 익절` },
+      defensive: { title: "보수적 방어형", fit: (!tm.aboveMa100 || (sentiment && sentiment.macro && sentiment.macro.escapeCount >= 2)) ? 92 : 60, sit: `DXY ${sentiment && sentiment.macro && sentiment.macro.dxy ? sentiment.macro.dxy.toFixed(1) : "-"} · 미10년물 ${sentiment && sentiment.us10y ? sentiment.us10y.price + "%" : "-"}`, ent: `현금 비중 유지, ${fmtPrice(tm.entry1, c)} 이하 소액만`, stp: `${fmtPrice(tm.stopLoss, c)}`, tgt: `${fmtPrice(tm.target1, c)} 청산` },
+    };
+    const defKey = tm.aboveMa100 ? "trend" : "defensive";
+    const s = styles[defKey];
+    el.innerHTML = `
+      <div class="tm-card">
+        <div class="tm-head"><span class="tm-title">🛡️ 가격 안전장치 4 · ${esc(symbol.replace(".KS","").replace(".KQ",""))}</span><span class="tm-sub">손익비 1:${tm.rr} · 비중 ${esc(tm.maxWeight)} · ATR ${tm.atrPct}%</span></div>
+        <div class="guard-grid">
+          <div class="guard-cell buy"><div class="guard-lbl">1차 진입가</div><div class="guard-val">${fmtPrice(tm.entry1, c)}</div><div class="guard-pct">${tm.entry1Pct > 0 ? "+" : ""}${tm.entry1Pct}% · 2차 ${fmtPrice(tm.support2, c)}</div></div>
+          <div class="guard-cell sell"><div class="guard-lbl">최종 손절가</div><div class="guard-val">${fmtPrice(tm.stopLoss, c)}</div><div class="guard-pct">현재 대비 ${tm.stopLossPct}%</div></div>
+          <div class="guard-cell buy"><div class="guard-lbl">1차 분할 익절</div><div class="guard-val">${fmtPrice(tm.target1, c)}</div><div class="guard-pct">1차 매수 대비 +${tm.target1Pct}%</div></div>
+          <div class="guard-cell brk"><div class="guard-lbl">상단 돌파 · 홀딩</div><div class="guard-val">${fmtPrice(tm.breakout, c)}</div><div class="guard-pct">현재 대비 ${tm.breakoutPct > 0 ? "+" : ""}${tm.breakoutPct}%</div></div>
+        </div>
+      </div>
+      <div class="tm-card">
+        <div class="tm-head"><span class="tm-title">✅ 매수·매도 4조건 체크</span><span class="tm-sub">${tm.ma100 ? `100일선 ${fmtPrice(tm.ma100, c)} (${tm.vsMa100Pct > 0 ? "+" : ""}${tm.vsMa100Pct}%)` : ""}</span></div>
+        <div class="cond-group-lbl">매수 4조건 (${tm.buyMet}/4 충족 · 4개 동시 권장)</div>
+        <div class="cond-grid">${tm.buyConds.map(x => `<div class="cond-chip ${x.met ? "met-buy" : ""}"><span>${esc(x.key)} ${esc(x.rule)}</span><span class="cv">${x.val != null ? x.val : "-"}</span></div>`).join("")}</div>
+        <div class="cond-group-lbl">매도 4조건 (${tm.sellMet}/4 충족 · 3개 이상 참고)</div>
+        <div class="cond-grid">${tm.sellConds.map(x => `<div class="cond-chip ${x.met ? "met-sell" : ""}"><span>${esc(x.key)} ${esc(x.rule)}</span><span class="cv">${x.val != null ? x.val : "-"}</span></div>`).join("")}</div>
+      </div>
+      <div class="tm-card">
+        <div class="tm-head"><span class="tm-title">다중 관점 스코어카드 — 매매법 4개 합의</span><span class="tm-sub">${esc(data.asOfDate || "")}</span></div>
+        <div class="donut-row">
+          <svg width="56" height="56" viewBox="0 0 56 56"><circle cx="28" cy="28" r="${r}" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="5.5"/><circle cx="28" cy="28" r="${r}" fill="none" stroke="${stroke}" stroke-width="5.5" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" stroke-linecap="round" transform="rotate(-90 28 28)"/><text x="28" y="32" text-anchor="middle" fill="#F8FAFC" font-size="12" font-weight="800" font-family="monospace">${tm.agreementPct}%</text></svg>
+          <div><div style="font-size:16px;font-weight:800;">${esc(tm.consensus)}${tm.consensus === "대기" ? " (관망)" : ""}</div><div class="tm-sub">4개 관점 중 ${esc(tm.consensus)} ${tm.consensusCount}개 · 평균 ${tm.avgScore}/100</div></div>
+        </div>
+        ${tm.perspectives.map(p => { const cl = vCls(p.verdict); const bc = cl === "buy" ? "#10B981" : (cl === "sell" ? "#3B82F6" : "#F59E0B"); return `<div class="sc-row"><span>${esc(p.name)}</span><div class="sc-bar"><div class="sc-fill" style="width:${p.score}%;background:${bc};"></div></div><span class="sc-num">${p.score}</span><span class="sc-v ${cl}">${esc(p.verdict)}</span></div>`; }).join("")}
+        <div class="sc-check"><div class="sc-check-lbl">${data.price >= tm.avg60 ? "✓" : "·"} 60봉 평균 단가 기준</div><div class="sc-check-sub">평균 단가 ${fmtPrice(tm.avg60, c)} 대비 ${data.price >= tm.avg60 ? "위" : "아래"}</div></div>
+        ${tm.ma100 ? `<div class="sc-check"><div class="sc-check-lbl" style="color:${tm.aboveMa100 ? "var(--buy)" : "#F59E0B"};">${tm.aboveMa100 ? "✓" : "!"} 100일선 추세</div><div class="sc-check-sub">100일선 ${fmtPrice(tm.ma100, c)} ${tm.aboveMa100 ? "상회 — 추세 양호" : "하회 — 보수적 접근"} (${tm.vsMa100Pct > 0 ? "+" : ""}${tm.vsMa100Pct}%)</div></div>` : ""}
+      </div>
+      <div class="tm-card">
+        <div class="ch-row" style="margin-bottom:8px;">
+          <button type="button" class="ch-pill ${defKey === "trend" ? "active" : ""}" data-tst="trend">추세추종형</button>
+          <button type="button" class="ch-pill ${defKey === "contrarian" ? "active" : ""}" data-tst="contrarian">역발상 분할형</button>
+          <button type="button" class="ch-pill ${defKey === "defensive" ? "active" : ""}" data-tst="defensive">보수적 방어형</button>
+        </div>
+        <div class="tm-head"><span class="tm-title" id="tstTitle">${s.title}</span><span class="sent-pill good" id="tstFit">적합도 ${s.fit}</span></div>
+        <div class="st-box"><div class="st-k">상황</div><div class="st-v" id="tstSit">${esc(s.sit)}</div></div>
+        <div class="st-box"><div class="st-k">진입</div><div class="st-v" id="tstEnt">${esc(s.ent)}</div></div>
+        <div class="st-box"><div class="st-k">손절</div><div class="st-v" id="tstStp">${esc(s.stp)}</div></div>
+        <div class="st-box"><div class="st-k">목표</div><div class="st-v" id="tstTgt">${esc(s.tgt)}</div></div>
+      </div>
+    `;
+    el.querySelectorAll("[data-tst]").forEach(btn => btn.addEventListener("click", () => {
+      const st = styles[btn.dataset.tst];
+      el.querySelectorAll("[data-tst]").forEach(b => b.classList.toggle("active", b === btn));
+      el.querySelector("#tstTitle").textContent = st.title;
+      el.querySelector("#tstFit").textContent = "적합도 " + st.fit;
+      el.querySelector("#tstSit").textContent = st.sit;
+      el.querySelector("#tstEnt").textContent = st.ent;
+      el.querySelector("#tstStp").textContent = st.stp;
+      el.querySelector("#tstTgt").textContent = st.tgt;
+    }));
+  }
+
+  function switchMainTab(tab) {
+    activeMainTab = tab;
+    try { sessionStorage.setItem("sd_tab", tab); } catch (e) {}
+    document.querySelectorAll(".main-tab").forEach(b => b.classList.toggle("active", b.dataset.mtab === tab));
+    document.getElementById("paneOverview").classList.toggle("active", tab === "overview");
+    document.getElementById("paneChart").classList.toggle("active", tab === "chart");
+    document.getElementById("paneMacro").classList.toggle("active", tab === "macro");
+    document.getElementById("paneScore").classList.toggle("active", tab === "score");
+    if (tab === "chart") { renderTickerChips("chartChips"); loadTabQuote(tabSymbol, tabTf, "chart"); }
+    if (tab === "macro") { if (sentiment) renderSentiment(); else refreshSentiment(false); loadFg6(fg6Asset); }
+    if (tab === "score") { renderTickerChips("scoreChips"); loadTabQuote(tabSymbol, "1d", "score"); }
+  }
+
+  document.querySelectorAll(".main-tab").forEach(btn => {
+    btn.addEventListener("click", () => switchMainTab(btn.dataset.mtab));
+  });
 
   function renderFg6(d) {
     const el = document.getElementById("fg6Card");
@@ -2893,6 +3176,10 @@ html, body {
   } else {
     refreshWatchlist(false);
   }
+  try {
+    const saved = sessionStorage.getItem("sd_tab");
+    if (saved && ["overview","chart","macro","score"].includes(saved)) switchMainTab(saved);
+  } catch (e) {}
 })();
 </script>
 <script>
