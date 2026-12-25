@@ -3551,12 +3551,15 @@ html, body {
             <div class="vd-tile-v">${esc(tm.maxWeight)}</div>
             <div class="vd-tile-sub">ATR ${tm.atrPct}%</div>
           </div>
-          <div class="vd-tile" style="grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;">
-            <div>
-              <div class="vd-tile-k">상단 돌파 · 홀딩</div>
-              <div class="vd-tile-sub" style="margin-top:2px;">현재 대비 ${tm.breakoutPct > 0 ? "+" : ""}${tm.breakoutPct}% · 2차 진입 ${fmtPrice(tm.support2, c)}</div>
-            </div>
-            <div class="vd-tile-v" style="margin-top:0;color:#60A5FA;">${fmtPrice(tm.breakout, c)}</div>
+          <div class="vd-tile">
+            <div class="vd-tile-k">2차 진입가</div>
+            <div class="vd-tile-v buy">${fmtPrice(tm.support2, c)}</div>
+            <div class="vd-tile-sub">${((tm.support2 - data.price) / data.price * 100) > 0 ? "+" : ""}${((tm.support2 - data.price) / data.price * 100).toFixed(1)}%</div>
+          </div>
+          <div class="vd-tile">
+            <div class="vd-tile-k">상단 돌파 · 홀딩</div>
+            <div class="vd-tile-v" style="color:#60A5FA;">${fmtPrice(tm.breakout, c)}</div>
+            <div class="vd-tile-sub">${tm.breakoutPct > 0 ? "+" : ""}${tm.breakoutPct}%</div>
           </div>
         </div>
         <div class="vd-callout ${callCls}">
