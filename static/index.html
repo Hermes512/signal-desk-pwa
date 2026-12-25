@@ -4,13 +4,6 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>시그널 데스크</title>
-<meta name="theme-color" content="#0D1117">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="시그널 데스크">
-<link rel="manifest" href="/manifest.json">
-<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
-<link rel="apple-touch-icon" href="/icon-192.png">
 <style>
 /*
   Three visual concepts considered:
@@ -745,7 +738,217 @@ html, body {
   min-height: 48px;
 }
 .search-item:active { background: var(--surface-2); }
+
+/* ── Market Thermometer (VIX + CNN Fear & Greed) ── */
+.sent-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+.sent-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.sent-title {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.sent-time {
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+}
+.sent-block + .sent-block {
+  margin-top: 14px;
+  padding-top: 13px;
+  border-top: 1px solid var(--border-soft);
+}
+.sent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.sent-label-wrap {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.sent-lbl {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+.sent-chg {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.sent-chg.up { color: var(--sell); }
+.sent-chg.down { color: var(--buy); }
+.sent-chg.flat { color: var(--ink-muted); }
+.sent-val-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.sent-val {
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1;
+}
+.sent-pill {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.sent-pill.good { color: var(--buy); background: var(--buy-bg); }
+.sent-pill.warn { color: #F59E0B; background: rgba(245, 158, 11, 0.16); }
+.sent-pill.bad  { color: var(--sell); background: var(--sell-bg); }
+.sent-pill.neu  { color: var(--ink-muted); background: var(--surface-2); }
+
+.gauge-track {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  margin: 6px 0 5px;
+}
+.gauge-track.vix {
+  background: linear-gradient(90deg, #10B981 0%, #34D399 48%, #FBBF24 55%, #F59E0B 74%, #EF4444 82%, #DC2626 100%);
+}
+.gauge-track.fg {
+  background: linear-gradient(90deg, #2563EB 0%, #60A5FA 25%, #94A3B8 50%, #F59E0B 75%, #EF4444 100%);
+}
+.gauge-dot {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #0F172A;
+  border: 2.5px solid #FFFFFF;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 1px 4px rgba(0,0,0,0.45);
+}
+.gauge-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  margin-bottom: 9px;
+}
+.gauge-ticks .t-warn { color: #D97706; }
+.gauge-ticks .t-bad  { color: var(--sell); }
+.gauge-ticks .t-good { color: #3B82F6; }
+
+.sent-hist {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+.sent-hcell {
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.sent-hlbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  margin-bottom: 3px;
+}
+.sent-hval {
+  font-family: var(--font-mono);
+  font-size: 14.5px;
+  font-weight: 800;
+  text-align: right;
+  color: var(--ink);
+}
+.sent-hval.low { color: #3B82F6; }
+.sent-hval.high { color: var(--sell); }
+
+.sent-diag {
+  margin-top: 13px;
+  background: #0F172A;
+  color: #F8FAFC;
+  border-radius: 12px;
+  padding: 12px 13px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+.sent-diag-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  color: #94A3B8;
+  margin-bottom: 4px;
+}
+.sent-diag-main {
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.4;
+}
+.sent-diag-sub {
+  font-size: 12px;
+  color: #CBD5E1;
+  margin-top: 3px;
+  line-height: 1.4;
+}
+
+/* ── Earnings D-day pill ── */
+.earn-pill {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.earn-pill.soon {
+  color: #F59E0B;
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.55);
+}
+.earn-detail-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+.earn-detail-box.soon {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #F59E0B;
+}
 </style>
+<meta name="theme-color" content="#0D1117">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icon-192.png">
 </head>
 <body>
 <div class="app">
@@ -767,6 +970,13 @@ html, body {
     <div class="idx-card"><div class="idx-name">나스닥</div><div class="idx-val">-</div><div class="idx-chg flat">-</div></div>
     <div class="idx-card"><div class="idx-name">다우존스</div><div class="idx-val">-</div><div class="idx-chg flat">-</div></div>
     <div class="idx-card"><div class="idx-name">달러 인덱스</div><div class="idx-val">-</div><div class="idx-chg flat">-</div></div>
+  </section>
+
+  <section class="sent-card" id="sentCard" aria-label="시장 온도계">
+    <div class="sent-head">
+      <span class="sent-title">시장 온도계</span>
+      <span class="sent-time">불러오는 중…</span>
+    </div>
   </section>
 
   <div class="alert-banner" id="alertBanner" role="button" tabindex="0"></div>
@@ -822,6 +1032,7 @@ html, body {
   ];
 
   let indices = (window.initialData && window.initialData.indices) || [];
+  let sentiment = (window.initialData && window.initialData.sentiment) || null;
   let items = (window.initialData && window.initialData.watchlist) || [];
   let activeFilter = "all";
 
@@ -1139,10 +1350,10 @@ html, body {
               </div>
             </div>
           </div>
-          ${(it.mddPct != null || it.drawdownPct != null) ? `
+          ${(it.mddPct != null || it.drawdownPct != null || (it.earnings && !it.isEtf)) ? `
           <div class="dd-row">
-            <span>고점 대비 <strong class="dd-val ${it.drawdownPct <= -20 ? "deep" : ""}">${it.drawdownPct != null ? (it.drawdownPct > 0 ? "+" : "") + Number(it.drawdownPct).toFixed(1) + "%" : "-"}</strong></span>
-            <span>MDD <strong class="dd-val ${it.mddPct <= -20 ? "deep" : ""}">${it.mddPct != null ? Number(it.mddPct).toFixed(1) + "%" : "-"}</strong></span>
+            <span>고점 대비 <strong class="dd-val ${it.drawdownPct <= -20 ? "deep" : ""}">${it.drawdownPct != null ? (it.drawdownPct > 0 ? "+" : "") + Number(it.drawdownPct).toFixed(1) + "%" : "-"}</strong>${it.mddPct != null ? ` · MDD <strong class="dd-val ${it.mddPct <= -20 ? "deep" : ""}">${Number(it.mddPct).toFixed(1)}%</strong>` : ""}</span>
+            ${(it.earnings && !it.isEtf) ? `<span class="earn-pill ${it.earnings.isSoon ? "soon" : ""}" title="예상 실적 발표일 기준">${it.earnings.isSoon ? "⚠ " : ""}실적 ${esc(it.earnings.label)}</span>` : ""}
           </div>` : ""}
           <div class="card-foot">
             ${sparkSvg}
@@ -1155,6 +1366,145 @@ html, body {
     wrap.querySelectorAll("[data-sym]").forEach(el => {
       el.addEventListener("click", () => openDetailSheet(el.dataset.sym));
     });
+    renderSentiment();
+  }
+
+  function renderSentiment() {
+    const el = document.getElementById("sentCard");
+    if (!el) return;
+    if (!sentiment || (!sentiment.vix && !sentiment.fearGreed)) {
+      el.innerHTML = `<div class="sent-head"><span class="sent-title">시장 온도계</span><span class="sent-time">데이터 확인 중</span></div>`;
+      return;
+    }
+    const vix = sentiment.vix;
+    const fg = sentiment.fearGreed;
+    const cfg = getCfg();
+
+    let vixHtml = "";
+    if (vix) {
+      const pct = Math.max(0, Math.min(100, (Number(vix.price) / 40) * 100));
+      const chgCls = vix.change > 0 ? "up" : vix.change < 0 ? "down" : "flat";
+      const arrow = vix.change > 0 ? "▲" : vix.change < 0 ? "▼" : "";
+      const pillCls = vix.price >= 30 ? "bad" : vix.price >= 20 ? "warn" : "good";
+      vixHtml = `
+        <div class="sent-block">
+          <div class="sent-row">
+            <div class="sent-label-wrap">
+              <span class="sent-lbl">VIX · 변동성지수</span>
+              <span class="sent-chg ${chgCls}">${arrow} ${Math.abs(Number(vix.change)).toFixed(2)} (${vix.changePct > 0 ? "+" : ""}${Number(vix.changePct).toFixed(2)}%)</span>
+            </div>
+            <div class="sent-val-wrap">
+              <span class="sent-val">${Number(vix.price).toFixed(2)}</span>
+              <span class="sent-pill ${pillCls}">${esc(vix.level || "안정")}</span>
+            </div>
+          </div>
+          <div class="gauge-track vix">
+            <span class="gauge-dot" style="left:${pct.toFixed(1)}%"></span>
+          </div>
+          <div class="gauge-ticks">
+            <span>0</span>
+            <span class="t-warn">20 주의</span>
+            <span class="t-bad">30 공포</span>
+            <span>40</span>
+          </div>
+          <div class="sent-hist">
+            <div class="sent-hcell"><div class="sent-hlbl">전일</div><div class="sent-hval">${Number(vix.prevDay).toFixed(2)}</div></div>
+            <div class="sent-hcell"><div class="sent-hlbl">1주 전</div><div class="sent-hval">${Number(vix.prevWeek).toFixed(2)}</div></div>
+            <div class="sent-hcell"><div class="sent-hlbl">1개월 전</div><div class="sent-hval">${Number(vix.prevMonth).toFixed(2)}</div></div>
+          </div>
+        </div>
+      `;
+    }
+
+    let fgHtml = "";
+    if (fg) {
+      const pct = Math.max(0, Math.min(100, Number(fg.score)));
+      const pillCls = fg.scoreInt <= 25 ? "good" : fg.scoreInt >= 75 ? "bad" : "neu";
+      const valCls = v => v <= 39 ? "low" : v >= 75 ? "high" : "";
+      fgHtml = `
+        <div class="sent-block">
+          <div class="sent-row">
+            <div class="sent-label-wrap">
+              <span class="sent-lbl">공포탐욕 (CNN)</span>
+              <span class="sent-chg flat">${Number(fg.score).toFixed(2)} / 100</span>
+            </div>
+            <div class="sent-val-wrap">
+              <span class="sent-val">${fg.scoreInt}</span>
+              <span class="sent-pill ${pillCls}">${esc(fg.ratingKo || "중립")}</span>
+            </div>
+          </div>
+          <div class="gauge-track fg">
+            <span class="gauge-dot" style="left:${pct.toFixed(1)}%"></span>
+          </div>
+          <div class="gauge-ticks">
+            <span class="t-good">0 공포</span>
+            <span class="t-good">25 매수 우호</span>
+            <span class="t-warn">75 과열</span>
+            <span class="t-bad">100 탐욕</span>
+          </div>
+          <div class="sent-hist">
+            <div class="sent-hcell"><div class="sent-hlbl">전일</div><div class="sent-hval ${valCls(fg.prevDay)}">${Number(fg.prevDay).toFixed(1)}</div></div>
+            <div class="sent-hcell"><div class="sent-hlbl">1주 전</div><div class="sent-hval ${valCls(fg.prevWeek)}">${Number(fg.prevWeek).toFixed(1)}</div></div>
+            <div class="sent-hcell"><div class="sent-hlbl">1개월 전</div><div class="sent-hval ${valCls(fg.prevMonth)}">${Number(fg.prevMonth).toFixed(1)}</div></div>
+          </div>
+        </div>
+      `;
+    }
+
+    // One-line diagnosis combining market temperature + signal stocks + upcoming earnings
+    let tempDesc = "중간 온도";
+    if ((vix && vix.price >= 30) || (fg && fg.scoreInt <= 25)) tempDesc = "공포 구간 — 분할매수 유리";
+    else if ((vix && vix.price >= 20) && (fg && fg.scoreInt <= 45)) tempDesc = "불안·관망 구간";
+    else if (fg && fg.scoreInt >= 75) tempDesc = "과열 구간 — 추격매수 주의";
+
+    const osSyms = [], obSyms = [], soonEarn = [];
+    (items || []).forEach(it => {
+      if (!it || it.error) return;
+      const short = String(it.symbol || "").replace(".KS", "").replace(".KQ", "");
+      const dr = it.latest && it.latest.rsi != null ? Number(it.latest.rsi) : null;
+      const wr = it.weeklyRsi != null ? Number(it.weeklyRsi) : null;
+      if ((dr != null && dr <= cfg.rsiLow) || (wr != null && wr <= cfg.rsiLow)) osSyms.push(short);
+      else if ((dr != null && dr >= cfg.rsiHigh) || (wr != null && wr >= cfg.rsiHigh)) obSyms.push(short);
+      if (it.earnings && !it.isEtf && it.earnings.isSoon) soonEarn.push(`${short}(${it.earnings.label})`);
+    });
+
+    const parts = [];
+    if (vix) parts.push(`VIX ${Number(vix.price).toFixed(2)} ${vix.level}`);
+    if (fg) parts.push(`공포탐욕 ${fg.scoreInt} ${fg.ratingKo}`);
+    const diagMain = `${parts.join(" · ")} — 시장은 ${tempDesc}.`;
+
+    const subParts = [];
+    if (osSyms.length) subParts.push(`${osSyms.join("·")} 과매도`);
+    if (obSyms.length) subParts.push(`${obSyms.join("·")} 과매수`);
+    if (soonEarn.length) subParts.push(`⚠ 실적 임박 ${soonEarn.join("·")}`);
+    const diagSub = subParts.length
+      ? `${subParts.join(" / ")} → 분할매수·분할매도 원칙대로 체크해요.`
+      : `현재 RSI 과매도·과매수 도달 종목 없음 → 관망하며 목표가만 체크해요.`;
+
+    el.innerHTML = `
+      <div class="sent-head">
+        <span class="sent-title">시장 온도계</span>
+        <span class="sent-time">미국장 기준 · ${esc(sentiment.updatedAt || "")}</span>
+      </div>
+      ${vixHtml}
+      ${fgHtml}
+      <div class="sent-diag">
+        <div class="sent-diag-lbl">현재 시장 진단</div>
+        <div class="sent-diag-main">${esc(diagMain)}</div>
+        <div class="sent-diag-sub">${esc(diagSub)}</div>
+      </div>
+    `;
+  }
+
+  async function refreshSentiment(force) {
+    try {
+      const res = await fetch(`api/sentiment${force ? "?force=1" : ""}`);
+      const data = await res.json();
+      if (data && (data.vix || data.fearGreed)) {
+        sentiment = data;
+        renderSentiment();
+      }
+    } catch (e) {}
   }
 
   function fmtTimeKST(ts, isoStr) {
@@ -1226,6 +1576,7 @@ html, body {
     const syms = defs.map(d => d.symbol).join(",");
     if (force) document.getElementById("subStatus").textContent = "실시간 시세 갱신 중…";
     refreshIndices(force);
+    refreshSentiment(force);
     try {
       const res = await fetch(`api/watchlist?symbols=${encodeURIComponent(syms)}${force ? "&force=1" : ""}`);
       const data = await res.json();
@@ -1425,6 +1776,12 @@ html, body {
           </div>
         </div>` : ""}
 
+        ${(function() {
+          const cached = (items || []).find(x => x.symbol === symbol);
+          if (!cached || cached.isEtf || !cached.earnings) return "";
+          const e = cached.earnings;
+          return `<div class="earn-detail-box ${e.isSoon ? "soon" : ""}"><span>${e.isSoon ? "⚠ 실적 발표 임박" : "다음 실적 발표 예상일"}</span><strong>${esc(e.label)}${e.isEstimate ? " (예상)" : ""}</strong></div>`;
+        })()}
         <div class="form-label">매수·매도 참고 근거 (${data.eval.score > 0 ? "+" : ""}${data.eval.score}점)</div>
         <div class="reason-list">
           ${data.eval.reasons.map(r => `
@@ -1713,6 +2070,8 @@ html, body {
   startAutoRefresh();
   if (indices && indices.length) renderIndices();
   else refreshIndices(false);
+  if (sentiment) renderSentiment();
+  else refreshSentiment(false);
 
   if (items && items.length) {
     renderList();

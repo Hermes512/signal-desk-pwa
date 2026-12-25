@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -30,6 +31,34 @@ HEADERS = {
 }
 CACHE_TTL_SEC = 900   # 15 minutes for 6mo daily OHLCV bars
 QUOTE_TTL_SEC = 5     # 5 seconds for Naver real-time quotes
+SENT_TTL_SEC = 900    # 15 minutes for VIX / CNN Fear & Greed
+EARN_TTL_SEC = 86400  # 24 hours for earnings date
+
+KNOWN_ETFS = {
+    "QQQ", "SPY", "VOO", "IVV", "VTI", "DIA", "IWM", "TQQQ", "SQQQ", "QLD",
+    "SOXL", "SOXS", "GLD", "SLV", "TLT", "SHV", "SGOV", "SCHD", "JEPI", "JEPQ",
+    "ARKK", "VEA", "VWO", "EEM", "BND", "HYG", "LQD", "XLF", "XLK", "XLE",
+    "XLV", "XLY", "XLI", "XLC", "XLP", "XLU", "XLB", "XLRE",
+}
+
+CNN_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://www.cnn.com/markets/fear-and-greed",
+    "Origin": "https://www.cnn.com",
+    "Sec-Fetch-Site": "same-site",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Dest": "empty",
+}
+
+FG_RATING_KO = {
+    "extreme fear": "극단적 공포",
+    "fear": "공포",
+    "neutral": "중립",
+    "greed": "탐욕",
+    "extreme greed": "극단적 탐욕",
+}
 
 NAVER_US_MAP = {
     "NVDA": "NVDA.O",
@@ -893,6 +922,216 @@ def fetch_indices(force=False):
     return out
 
 
+def _vix_level(val):
+    if val >= 30:
+        return "공포"
+    if val >= 20:
+        return "주의"
+    return "안정"
+
+
+def fetch_vix_sentiment(force=False):
+    now = int(time.time())
+    ck = "__SENT:VIX"
+    stale = None
+    try:
+        with get_db() as conn:
+            row = conn.execute(
+                "SELECT fetched_at, payload FROM quote_cache WHERE symbol = ? AND range_key = ?",
+                (ck, "sent"),
+            ).fetchone()
+        if row:
+            stale = json.loads(row[1])
+            if not force and (now - row[0]) < SENT_TTL_SEC:
+                return stale
+    except Exception:
+        pass
+
+    try:
+        end_dt = datetime.now(timezone.utc) + timedelta(days=1)
+        start_dt = end_dt - timedelta(days=65)
+        url = (
+            "https://api.stock.naver.com/chart/foreign/index/.VIX/day"
+            f"?startDateTime={start_dt.strftime('%Y%m%d0000')}&endDateTime={end_dt.strftime('%Y%m%d0000')}"
+        )
+        r = requests.get(url, headers=HEADERS, timeout=6)
+        if r.status_code == 200:
+            rows = r.json()
+            valid = [x for x in rows if isinstance(x, dict) and x.get("closePrice") is not None]
+            if valid:
+                latest = valid[-1]
+                cur = float(latest["closePrice"])
+                prev_d = float(valid[-2]["closePrice"]) if len(valid) >= 2 else cur
+                prev_w = float(valid[-6]["closePrice"]) if len(valid) >= 6 else float(valid[0]["closePrice"])
+                prev_m = float(valid[-22]["closePrice"]) if len(valid) >= 22 else float(valid[0]["closePrice"])
+                chg = round(cur - prev_d, 2)
+                pct = round((chg / prev_d * 100.0), 2) if prev_d else 0.0
+                dstr = str(latest.get("localDate") or "")
+                as_of = f"{dstr[:4]}-{dstr[4:6]}-{dstr[6:8]}" if len(dstr) == 8 else dstr
+                item = {
+                    "price": round(cur, 2),
+                    "change": chg,
+                    "changePct": pct,
+                    "prevDay": round(prev_d, 2),
+                    "prevWeek": round(prev_w, 2),
+                    "prevMonth": round(prev_m, 2),
+                    "asOfDate": as_of,
+                    "level": _vix_level(cur),
+                }
+                try:
+                    with get_db() as conn:
+                        conn.execute(
+                            "INSERT OR REPLACE INTO quote_cache (symbol, range_key, fetched_at, payload) VALUES (?, ?, ?, ?)",
+                            (ck, "sent", now, json.dumps(item)),
+                        )
+                except Exception:
+                    pass
+                return item
+    except Exception:
+        pass
+    return stale
+
+
+def fetch_cnn_fear_greed(force=False):
+    now = int(time.time())
+    ck = "__SENT:FG"
+    stale = None
+    try:
+        with get_db() as conn:
+            row = conn.execute(
+                "SELECT fetched_at, payload FROM quote_cache WHERE symbol = ? AND range_key = ?",
+                (ck, "sent"),
+            ).fetchone()
+        if row:
+            stale = json.loads(row[1])
+            if not force and (now - row[0]) < SENT_TTL_SEC:
+                return stale
+    except Exception:
+        pass
+
+    try:
+        since_d = (datetime.now(timezone.utc) - timedelta(days=40)).strftime("%Y-%m-%d")
+        r = requests.get(
+            f"https://production.dataviz.cnn.io/index/fearandgreed/graphdata/{since_d}",
+            headers=CNN_HEADERS,
+            timeout=6,
+        )
+        if r.status_code == 200:
+            fg = r.json().get("fear_and_greed") or {}
+            score = fg.get("score")
+            if score is not None:
+                rating = str(fg.get("rating") or "neutral").lower()
+                item = {
+                    "score": round(float(score), 2),
+                    "scoreInt": int(round(float(score))),
+                    "rating": rating,
+                    "ratingKo": FG_RATING_KO.get(rating, "중립"),
+                    "prevDay": round(float(fg.get("previous_close") or score), 1),
+                    "prevWeek": round(float(fg.get("previous_1_week") or score), 1),
+                    "prevMonth": round(float(fg.get("previous_1_month") or score), 1),
+                    "timestamp": fg.get("timestamp") or "",
+                }
+                try:
+                    with get_db() as conn:
+                        conn.execute(
+                            "INSERT OR REPLACE INTO quote_cache (symbol, range_key, fetched_at, payload) VALUES (?, ?, ?, ?)",
+                            (ck, "sent", now, json.dumps(item)),
+                        )
+                except Exception:
+                    pass
+                return item
+    except Exception:
+        pass
+    return stale
+
+
+def fetch_sentiment(force=False):
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        vf = ex.submit(fetch_vix_sentiment, force)
+        ff = ex.submit(fetch_cnn_fear_greed, force)
+        vix = vf.result()
+        fg = ff.result()
+    return {
+        "vix": vix,
+        "fearGreed": fg,
+        "updatedAt": datetime.now(timezone(timedelta(hours=9))).strftime("%m/%d %H:%M KST"),
+    }
+
+
+def _format_earnings(date_str, is_est=True):
+    try:
+        dt = datetime.strptime(date_str, "%Y-%m-%d").date()
+        today = datetime.now(timezone(timedelta(hours=9))).date()
+        dday = (dt - today).days
+        if dday < -1:
+            return None
+        lbl = f"{dt.month}/{dt.day} (D-Day)" if dday == 0 else (f"{dt.month}/{dt.day} (D-{dday})" if dday > 0 else f"{dt.month}/{dt.day} (D+{abs(dday)})")
+        return {
+            "date": date_str,
+            "dday": dday,
+            "label": lbl,
+            "isEstimate": bool(is_est),
+            "isSoon": 0 <= dday <= 7,
+        }
+    except Exception:
+        return None
+
+
+def fetch_earnings_date(symbol, force=False):
+    sym = symbol.upper()
+    if sym in KNOWN_ETFS:
+        return None
+    now = int(time.time())
+    ck = f"__EARN:{sym}"
+    stale = None
+    try:
+        with get_db() as conn:
+            row = conn.execute(
+                "SELECT fetched_at, payload FROM quote_cache WHERE symbol = ? AND range_key = ?",
+                (ck, "earn"),
+            ).fetchone()
+        if row:
+            cached = json.loads(row[1])
+            ttl = EARN_TTL_SEC if cached.get("date") else 21600
+            if not force and (now - row[0]) < ttl:
+                return _format_earnings(cached["date"], cached.get("isEstimate", True)) if cached.get("date") else None
+            if cached.get("date"):
+                stale = _format_earnings(cached["date"], cached.get("isEstimate", True))
+    except Exception:
+        pass
+
+    result_obj = {"date": None, "isEstimate": True}
+    try:
+        r = requests.get(
+            f"https://finance.yahoo.com/quote/{sym}/",
+            headers={
+                "User-Agent": CNN_HEADERS["User-Agent"],
+                "Accept-Language": "en-US,en;q=0.9",
+            },
+            timeout=5,
+        )
+        if r.status_code == 200:
+            html = r.text
+            m = re.search(r'"earningsDate":\[(\{"raw":\d+,"fmt":"(\d{4}-\d{2}-\d{2})"\})', html)
+            if not m:
+                m = re.search(r'\\"earningsDate\\":\[(\{\\"raw\\":\d+,\\"fmt\\":\\"(\d{4}-\d{2}-\d{2})\\"\})', html)
+            if m:
+                is_est = bool(re.search(r'isEarningsDateEstimate\\?":true', html))
+                result_obj = {"date": m.group(2), "isEstimate": is_est}
+    except Exception:
+        return stale
+
+    try:
+        with get_db() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO quote_cache (symbol, range_key, fetched_at, payload) VALUES (?, ?, ?, ?)",
+                (ck, "earn", now, json.dumps(result_obj)),
+            )
+    except Exception:
+        pass
+    return _format_earnings(result_obj["date"], result_obj["isEstimate"]) if result_obj["date"] else None
+
+
 @app.get("/api/load")
 def api_load():
     wl = load_watchlist_from_state()
@@ -901,7 +1140,10 @@ def api_load():
         sym = entry["symbol"]
         try:
             data = overlay_realtime(fetch_chart(sym, force=False))
-            return summarize(data, entry.get("name"))
+            item = summarize(data, entry.get("name"))
+            item["isEtf"] = sym.upper() in KNOWN_ETFS
+            item["earnings"] = fetch_earnings_date(sym, force=False)
+            return item
         except Exception as e:
             return {
                 "symbol": sym,
@@ -910,11 +1152,19 @@ def api_load():
                 "error": str(e),
             }
 
-    with ThreadPoolExecutor(max_workers=6) as ex:
+    with ThreadPoolExecutor(max_workers=8) as ex:
         idx_fut = ex.submit(fetch_indices, False)
+        sent_fut = ex.submit(fetch_sentiment, False)
         items = list(ex.map(_load_entry, wl))
         indices = idx_fut.result()
-    return jsonify(indices=indices, watchlist=items, defaults=DEFAULT_WATCHLIST)
+        sentiment = sent_fut.result()
+    return jsonify(indices=indices, sentiment=sentiment, watchlist=items, defaults=DEFAULT_WATCHLIST)
+
+
+@app.get("/api/sentiment")
+def api_sentiment():
+    force = request.args.get("force") == "1"
+    return jsonify(fetch_sentiment(force=force))
 
 
 @app.get("/api/indices")
@@ -938,7 +1188,10 @@ def api_watchlist():
         try:
             # Always keep 15m chart OHLCV cached; overlay_realtime fetches fresh live price (5s TTL)
             data = overlay_realtime(fetch_chart(sym, force=False))
-            return summarize(data, name_map.get(sym))
+            item = summarize(data, name_map.get(sym))
+            item["isEtf"] = sym.upper() in KNOWN_ETFS
+            item["earnings"] = fetch_earnings_date(sym, force=False)
+            return item
         except Exception as e:
             return {
                 "symbol": sym,
@@ -947,7 +1200,7 @@ def api_watchlist():
                 "error": str(e),
             }
 
-    with ThreadPoolExecutor(max_workers=6) as ex:
+    with ThreadPoolExecutor(max_workers=8) as ex:
         items = list(ex.map(_load_one, symbols))
     return jsonify(items=items)
 
