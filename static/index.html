@@ -1345,8 +1345,6 @@ html, body {
   </nav>
 
   <div class="tab-pane active" id="paneOverview">
-    <div class="sym-chips" id="overviewChips" aria-label="관심 종목 바로보기"></div>
-
     <section class="idx-grid" id="idxStrip" aria-label="주요 지수">
       <div class="idx-card"><div class="idx-name">S&amp;P 500</div><div class="idx-val">-</div><div class="idx-chg flat">-</div></div>
       <div class="idx-card"><div class="idx-name">나스닥</div><div class="idx-val">-</div><div class="idx-chg flat">-</div></div>
@@ -2956,16 +2954,12 @@ html, body {
     const el = document.getElementById(containerId);
     if (!el) return;
     const defs = getWatchlistDefs();
-    if (!defs.find(d => d.symbol === tabSymbol) && defs.length && containerId !== "overviewChips" && !tabSymbol) tabSymbol = defs[0].symbol;
-    el.innerHTML = defs.map(d => `<button type="button" class="sym-chip ${d.symbol === tabSymbol && containerId !== "overviewChips" ? "active" : ""}" data-tchip="${esc(d.symbol)}">${esc(d.name)}</button>`).join("");
+    if (!defs.find(d => d.symbol === tabSymbol) && defs.length && !tabSymbol) tabSymbol = defs[0].symbol;
+    el.innerHTML = defs.map(d => `<button type="button" class="sym-chip ${d.symbol === tabSymbol ? "active" : ""}" data-tchip="${esc(d.symbol)}">${esc(d.name)}</button>`).join("");
     el.querySelectorAll("[data-tchip]").forEach(btn => {
       btn.addEventListener("click", () => {
         tabSymbol = btn.dataset.tchip;
         syncAllChips();
-        if (containerId === "overviewChips") {
-          switchMainTab("chart");
-          return;
-        }
         if (activeMainTab === "chart") loadTabQuote(tabSymbol, tabTf, "chart");
         if (activeMainTab === "score") loadTabQuote(tabSymbol, "1d", "score");
       });
@@ -2973,7 +2967,6 @@ html, body {
   }
 
   function syncAllChips() {
-    renderTickerChips("overviewChips");
     renderTickerChips("chartChips");
     renderTickerChips("scoreChips");
   }
