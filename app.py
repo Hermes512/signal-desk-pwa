@@ -1080,128 +1080,143 @@ def load_watchlist_from_state():
 
 
 INDICES = [
-    {"id": "SPX", "name": "S&P 500", "naver": ".INX"},
-    {"id": "NDX", "name": "나스닥", "naver": ".IXIC"},
-    {"id": "DJI", "name": "다우존스", "naver": ".DJI"},
-    {"id": "DXY", "name": "달러 인덱스", "cnbc": ".DXY", "yahoo": "DX-Y.NYB"},
+    {"id": "SPX", "name": "S&P 500", "naver": ".INX", "unit": ""},
+    {"id": "NDX", "name": "나스닥", "naver": ".IXIC", "unit": ""},
+    {"id": "DJI", "name": "다우존스", "naver": ".DJI", "unit": ""},
+    {"id": "DXY", "name": "달러 인덱스", "cnbc": ".DXY", "yahoo": "DX-Y.NYB", "unit": ""},
+    {"id": "WTI", "name": "WTI 유가", "cnbc": "@CL.1", "unit": "$"},
+    {"id": "US2Y", "name": "미국채 2년", "cnbc": "US2Y", "unit": "%"},
+    {"id": "US10Y", "name": "미국채 10년", "cnbc": "US10Y", "unit": "%"},
+    {"id": "US30Y", "name": "미국채 30년", "cnbc": "US30Y", "unit": "%"},
 ]
+
+
+def _parse_num_safe(val, default=0.0):
+    s = str(val or "").replace(",", "").replace("%", "").replace("+", "").strip()
+    if not s or s.upper() in ("UNCH", "N/A", "-", "--"):
+        return default
+    try:
+        return float(s)
+    except Exception:
+        return default
+
+
+def _fetch_one_index(idx, now, force=False):
+    ck = f"idx|{idx['id']}"
+    stale = None
+    ttl = 10
+    try:
+        with get_db() as conn:
+            row = conn.execute(
+                "SELECT fetched_at, payload FROM quote_cache WHERE symbol = ?",
+                (ck,),
+            ).fetchone()
+            if row:
+                stale = json.loads(row[1])
+                if not force and (now - row[0]) < ttl:
+                    return stale
+    except Exception:
+        pass
+
+    item = None
+    if "naver" in idx:
+        try:
+            r = requests.get(
+                f"https://api.stock.naver.com/index/{idx['naver']}/basic",
+                headers=HEADERS,
+                timeout=5,
+            )
+            if r.status_code == 200:
+                d = r.json()
+                p_str = str(d.get("closePrice") or "").replace(",", "")
+                c_str = str(d.get("compareToPreviousClosePrice") or "0").replace(",", "")
+                pct_str = str(d.get("fluctuationsRatio") or "0").replace(",", "")
+                if p_str:
+                    item = {
+                        "id": idx["id"],
+                        "name": idx["name"],
+                        "unit": idx.get("unit", ""),
+                        "price": _parse_num_safe(p_str),
+                        "change": _parse_num_safe(c_str),
+                        "changePct": _parse_num_safe(pct_str),
+                        "marketState": d.get("marketStatus") or "",
+                    }
+        except Exception:
+            pass
+    if item is None and "cnbc" in idx:
+        try:
+            r = requests.get(
+                f"https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols={idx['cnbc']}&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json&events=1",
+                headers=HEADERS,
+                timeout=5,
+            )
+            if r.status_code == 200:
+                qlist = (r.json().get("FormattedQuoteResult") or {}).get("FormattedQuote") or []
+                if qlist:
+                    q = qlist[0]
+                    last_s = str(q.get("last") or "").replace(",", "").replace("%", "").strip()
+                    if last_s and last_s.upper() != "UNCH":
+                        st = "OPEN" if q.get("curmktstatus") in ("REG_MKT", "PRE_MKT", "POST_MKT") else "CLOSE"
+                        item = {
+                            "id": idx["id"],
+                            "name": idx["name"],
+                            "unit": idx.get("unit", ""),
+                            "price": round(_parse_num_safe(last_s), 3),
+                            "change": round(_parse_num_safe(q.get("change")), 3),
+                            "changePct": round(_parse_num_safe(q.get("change_pct")), 2),
+                            "marketState": st,
+                        }
+        except Exception:
+            pass
+    if item is None and "yahoo" in idx:
+        for host in ("query2.finance.yahoo.com", "query1.finance.yahoo.com"):
+            try:
+                r = requests.get(
+                    f"https://{host}/v8/finance/chart/{idx['yahoo']}?range=5d&interval=1d",
+                    headers=HEADERS,
+                    timeout=5,
+                )
+                if r.status_code == 200:
+                    res = r.json().get("chart", {}).get("result") or []
+                    if res:
+                        meta = res[0].get("meta", {})
+                        closes = [c for c in (res[0].get("indicators", {}).get("quote") or [{}])[0].get("close", []) if c is not None]
+                        price = float(meta.get("regularMarketPrice") or (closes[-1] if closes else 0))
+                        prev = float(closes[-2]) if len(closes) >= 2 else float(meta.get("chartPreviousClose") or price)
+                        chg = price - prev
+                        pct = (chg / prev * 100.0) if prev else 0.0
+                        item = {
+                            "id": idx["id"],
+                            "name": idx["name"],
+                            "unit": idx.get("unit", ""),
+                            "price": round(price, 3),
+                            "change": round(chg, 3),
+                            "changePct": round(pct, 2),
+                            "marketState": meta.get("marketState") or "",
+                        }
+                        break
+            except Exception:
+                continue
+
+    if item:
+        try:
+            with get_db() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO quote_cache (symbol, range_key, fetched_at, payload) VALUES (?, ?, ?, ?)",
+                    (ck, "idx", now, json.dumps(item)),
+                )
+        except Exception:
+            pass
+        return item
+    if stale:
+        return stale
+    return {"id": idx["id"], "name": idx["name"], "error": True}
 
 
 def fetch_indices(force=False):
     now = int(time.time())
-    out = []
-    for idx in INDICES:
-        ck = f"idx|{idx['id']}"
-        stale = None
-        ttl = 10
-        try:
-            with get_db() as conn:
-                row = conn.execute(
-                    "SELECT fetched_at, payload FROM quote_cache WHERE symbol = ?",
-                    (ck,),
-                ).fetchone()
-                if row:
-                    stale = json.loads(row[1])
-                    if not force and (now - row[0]) < ttl:
-                        out.append(stale)
-                        continue
-        except Exception:
-            pass
-
-        item = None
-        if "naver" in idx:
-            try:
-                r = requests.get(
-                    f"https://api.stock.naver.com/index/{idx['naver']}/basic",
-                    headers=HEADERS,
-                    timeout=5,
-                )
-                if r.status_code == 200:
-                    d = r.json()
-                    p_str = str(d.get("closePrice") or "").replace(",", "")
-                    c_str = str(d.get("compareToPreviousClosePrice") or "0").replace(",", "")
-                    pct_str = str(d.get("fluctuationsRatio") or "0").replace(",", "")
-                    if p_str:
-                        item = {
-                            "id": idx["id"],
-                            "name": idx["name"],
-                            "price": float(p_str),
-                            "change": float(c_str),
-                            "changePct": float(pct_str),
-                            "marketState": d.get("marketStatus") or "",
-                        }
-            except Exception:
-                pass
-        if item is None and "cnbc" in idx:
-            try:
-                r = requests.get(
-                    f"https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols={idx['cnbc']}&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json&events=1",
-                    headers=HEADERS,
-                    timeout=5,
-                )
-                if r.status_code == 200:
-                    qlist = (r.json().get("FormattedQuoteResult") or {}).get("FormattedQuote") or []
-                    if qlist:
-                        q = qlist[0]
-                        last_s = str(q.get("last") or "").replace(",", "")
-                        chg_s = str(q.get("change") or "0").replace(",", "").replace("+", "")
-                        pct_s = str(q.get("change_pct") or "0").replace(",", "").replace("%", "").replace("+", "")
-                        if last_s:
-                            st = "OPEN" if q.get("curmktstatus") in ("REG_MKT", "PRE_MKT", "POST_MKT") else "CLOSE"
-                            item = {
-                                "id": idx["id"],
-                                "name": idx["name"],
-                                "price": round(float(last_s), 3),
-                                "change": round(float(chg_s), 3),
-                                "changePct": round(float(pct_s), 2),
-                                "marketState": st,
-                            }
-            except Exception:
-                pass
-        if item is None and "yahoo" in idx:
-            for host in ("query2.finance.yahoo.com", "query1.finance.yahoo.com"):
-                try:
-                    r = requests.get(
-                        f"https://{host}/v8/finance/chart/{idx['yahoo']}?range=5d&interval=1d",
-                        headers=HEADERS,
-                        timeout=5,
-                    )
-                    if r.status_code == 200:
-                        res = r.json().get("chart", {}).get("result") or []
-                        if res:
-                            meta = res[0].get("meta", {})
-                            closes = [c for c in (res[0].get("indicators", {}).get("quote") or [{}])[0].get("close", []) if c is not None]
-                            price = float(meta.get("regularMarketPrice") or (closes[-1] if closes else 0))
-                            prev = float(closes[-2]) if len(closes) >= 2 else float(meta.get("chartPreviousClose") or price)
-                            chg = price - prev
-                            pct = (chg / prev * 100.0) if prev else 0.0
-                            item = {
-                                "id": idx["id"],
-                                "name": idx["name"],
-                                "price": round(price, 3),
-                                "change": round(chg, 3),
-                                "changePct": round(pct, 2),
-                                "marketState": meta.get("marketState") or "",
-                            }
-                            break
-                except Exception:
-                    continue
-
-        if item:
-            try:
-                with get_db() as conn:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO quote_cache (symbol, range_key, fetched_at, payload) VALUES (?, ?, ?, ?)",
-                        (ck, "idx", now, json.dumps(item)),
-                    )
-            except Exception:
-                pass
-            out.append(item)
-        elif stale:
-            out.append(stale)
-        else:
-            out.append({"id": idx["id"], "name": idx["name"], "error": True})
-    return out
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        return list(ex.map(lambda x: _fetch_one_index(x, now, force), INDICES))
 
 
 def _vix_level(val):

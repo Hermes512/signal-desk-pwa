@@ -1859,10 +1859,19 @@ html, body {
       if (idx.error || idx.price == null) {
         return `<div class="idx-card"><div class="idx-name">${esc(idx.name)}</div><div class="idx-val">-</div><div class="idx-chg flat">오류</div></div>`;
       }
-      const cls = idx.changePct > 0 ? "up" : idx.changePct < 0 ? "down" : "flat";
-      const sign = idx.changePct > 0 ? "+" : "";
-      const decimals = idx.id === "DXY" ? 2 : 2;
-      const valStr = Number(idx.price).toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+      const chg = Number(idx.change || 0);
+      const pct = Number(idx.changePct || 0);
+      const cls = chg > 0 ? "up" : chg < 0 ? "down" : (pct > 0 ? "up" : pct < 0 ? "down" : "flat");
+      const cSign = chg > 0 ? "+" : "";
+      const pSign = pct > 0 ? "+" : "";
+      const unit = idx.unit || "";
+      const isBond = unit === "%";
+      const valDec = isBond ? 3 : 2;
+      const chgDec = isBond ? 3 : 2;
+      const valCore = Number(idx.price).toLocaleString("en-US", { minimumFractionDigits: valDec, maximumFractionDigits: valDec });
+      const valStr = unit === "$" ? `$${valCore}` : (isBond ? `${valCore}%` : valCore);
+      const chgAbsStr = `${cSign}${chg.toLocaleString("en-US", { minimumFractionDigits: chgDec, maximumFractionDigits: chgDec })}${isBond ? "%p" : ""}`;
+      const chgPctStr = `(${pSign}${pct.toFixed(2)}%)`;
       return `
         <div class="idx-card">
           <div class="idx-name">
@@ -1870,7 +1879,7 @@ html, body {
             ${idx.marketState === "OPEN" ? `<span style="color:var(--buy);font-size:9.5px;">●</span>` : ""}
           </div>
           <div class="idx-val">${valStr}</div>
-          <div class="idx-chg ${cls}">${sign}${Number(idx.changePct).toFixed(2)}%</div>
+          <div class="idx-chg ${cls}" style="font-size:10.5px;line-height:1.25;">${chgAbsStr}<br>${chgPctStr}</div>
         </div>
       `;
     }).join("");
