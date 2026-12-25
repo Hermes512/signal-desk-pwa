@@ -1563,6 +1563,13 @@ html, body {
   let indices = (window.initialData && window.initialData.indices) || [];
   let sentiment = (window.initialData && window.initialData.sentiment) || null;
   let items = (window.initialData && window.initialData.watchlist) || [];
+  if (!items.length) {
+    try {
+      const cRaw = localStorage.getItem("sd_cached_items");
+      const cArr = cRaw ? JSON.parse(cRaw) : [];
+      if (Array.isArray(cArr) && cArr.length) items = cArr;
+    } catch (e) {}
+  }
   let activeFilter = "all";
 
   let _syncTimer = null;
@@ -1862,7 +1869,7 @@ html, body {
 
     const wrap = document.getElementById("stockList");
     if (!filtered.length) {
-      wrap.innerHTML = `<div class="empty-box">조건에 맞는 종목이 없어요.</div>`;
+      wrap.innerHTML = `<div class="empty-box">${items.length ? "조건에 맞는 종목이 없어요." : "실시간 시세를 불러오는 중이에요… 잠시만 기다려 주세요."}</div>`;
       return;
     }
 
@@ -2302,8 +2309,9 @@ html, body {
     try {
       const res = await fetch(`api/watchlist?symbols=${encodeURIComponent(syms)}${force ? "&force=1" : ""}`);
       const data = await res.json();
-      if (data && Array.isArray(data.items)) {
+      if (data && Array.isArray(data.items) && data.items.length) {
         items = data.items;
+        try { localStorage.setItem("sd_cached_items", JSON.stringify(items)); } catch (e) {}
         renderList();
       }
       lastRefreshLabel = new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
