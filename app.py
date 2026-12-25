@@ -694,10 +694,211 @@ def fetch_naver_realtime(symbol):
     return result
 
 
-def overlay_realtime(payload):
+def calc_bollinger_pct_b(closes, period=20, k=2.0):
+    if len(closes) < period:
+        return None
+    w = closes[-period:]
+    m = sum(w) / period
+    var = sum((x - m) ** 2 for x in w) / period
+    sd = var ** 0.5
+    upper = m + k * sd
+    lower = m - k * sd
+    span = upper - lower
+    if span == 0:
+        return 50.0
+    return round((closes[-1] - lower) / span * 100.0, 1)
+
+
+def calc_stochastic_k(highs, lows, closes, period=14, smooth=3):
+    if len(closes) < period + smooth - 1:
+        return None
+    raw = []
+    for i in range(period - 1, len(closes)):
+        hh = max(highs[i - period + 1 : i + 1])
+        ll = min(lows[i - period + 1 : i + 1])
+        span = hh - ll
+        raw.append(50.0 if span == 0 else (closes[i] - ll) / span * 100.0)
+    return round(sum(raw[-smooth:]) / smooth, 1)
+
+
+def calc_atr(highs, lows, closes, period=14):
+    if len(closes) < period + 1:
+        return None
+    trs = []
+    for i in range(1, len(closes)):
+        trs.append(max(
+            highs[i] - lows[i],
+            abs(highs[i] - closes[i - 1]),
+            abs(lows[i] - closes[i - 1]),
+        ))
+    return round(sum(trs[-period:]) / period, 4)
+
+
+def compute_timing_pack(bars, price, latest, ev, drawdown_pct=None, macro=None):
+    if not bars or len(bars) < 20 or not price or price <= 0:
+        return None
+    c_list = [b["close"] for b in bars]
+    h_list = [b["high"] for b in bars]
+    l_list = [b["low"] for b in bars]
+
+    ma5 = latest.get("ma5")
+    ma20 = latest.get("ma20")
+    ma60 = latest.get("ma60")
+    ma100_list = calc_sma(c_list, 100)
+    ma100 = ma100_list[-1] if ma100_list else None
+    above_ma100 = (price >= ma100) if ma100 else None
+    vs_ma100_pct = round((price - ma100) / ma100 * 100.0, 1) if ma100 else None
+
+    bb_pct = calc_bollinger_pct_b(c_list, 20, 2.0)
+    stoch_k = calc_stochastic_k(h_list, l_list, c_list, 14, 3)
+    atr = calc_atr(h_list, l_list, c_list, 14) or round(price * 0.025, 4)
+    atr_pct = round(atr / price * 100.0, 1)
+    rsi_val = latest.get("rsi")
+    cci_val = latest.get("cci")
+
+    # 1. Price Safety Guardrails 4
+    low60 = min(l_list[-60:]) if len(l_list) >= 60 else min(l_list)
+    high20 = max(h_list[-20:])
+    if above_ma100 is False:
+        entry1 = max(low60, price - 1.5 * atr)
+    else:
+        entry1 = max(ma20 or price * 0.96, price - 1.0 * atr)
+    if entry1 >= price * 0.995:
+        entry1 = price * 0.95
+    entry1 = round(entry1, 2)
+    support2 = round(entry1 * 0.90, 2)
+    stop_loss = round(min(entry1 - 1.5 * atr, support2 * 0.98), 2)
+    target1 = round(max(ma60 or entry1 * 1.12, entry1 + 2.0 * atr), 2)
+    breakout = round(max(high20, ma100 or high20), 2)
+    risk = max(entry1 - stop_loss, entry1 * 0.01)
+    reward = max(target1 - entry1, 0.0)
+    rr = round(reward / risk, 1)
+    risk_now = max(price - stop_loss, price * 0.01)
+    reward_now = max(target1 - price, 0.0)
+    rr_now = round(reward_now / risk_now, 1)
+    if atr_pct >= 4.0:
+        max_weight = "≤10%"
+    elif atr_pct >= 2.8:
+        max_weight = "≤15%"
+    elif atr_pct >= 2.0:
+        max_weight = "≤20%"
+    else:
+        max_weight = "≤25%"
+
+    # 2. Buy / Sell 4-Condition Checklist
+    buy_conds = [
+        {"key": "볼린저 %B", "rule": "≤ 2", "val": bb_pct, "met": bb_pct is not None and bb_pct <= 2},
+        {"key": "스토캐스틱", "rule": "≤ 15", "val": stoch_k, "met": stoch_k is not None and stoch_k <= 15},
+        {"key": "CCI", "rule": "≤ -130", "val": cci_val, "met": cci_val is not None and cci_val <= -130},
+        {"key": "RSI", "rule": "≤ 28", "val": rsi_val, "met": rsi_val is not None and rsi_val <= 28},
+    ]
+    sell_conds = [
+        {"key": "볼린저 %B", "rule": "≥ 96", "val": bb_pct, "met": bb_pct is not None and bb_pct >= 96},
+        {"key": "스토캐스틱", "rule": "≥ 88", "val": stoch_k, "met": stoch_k is not None and stoch_k >= 88},
+        {"key": "CCI", "rule": "≥ +140", "val": cci_val, "met": cci_val is not None and cci_val >= 140},
+        {"key": "RSI", "rule": "≥ 75", "val": rsi_val, "met": rsi_val is not None and rsi_val >= 75},
+    ]
+    buy_met = sum(1 for c in buy_conds if c["met"])
+    sell_met = sum(1 for c in sell_conds if c["met"])
+
+    # 3. 4-Perspective Scorecard
+    def _verdict(sc):
+        return "매수" if sc >= 62 else ("회피" if sc <= 38 else "대기")
+
+    t_score = 50
+    if ma5 and ma20:
+        t_score += 12 if ma5 > ma20 else -12
+    if ma20 and ma60:
+        t_score += 14 if ma20 > ma60 else -14
+    if ma100:
+        t_score += 14 if price >= ma100 else -14
+    t_score = max(5, min(95, int(round(t_score))))
+
+    mr_score = 50
+    if rsi_val is not None:
+        if rsi_val <= 30: mr_score += 22
+        elif rsi_val <= 40: mr_score += 10
+        elif rsi_val >= 70: mr_score -= 22
+        elif rsi_val >= 60: mr_score -= 10
+    if bb_pct is not None:
+        if bb_pct <= 10: mr_score += 15
+        elif bb_pct >= 90: mr_score -= 15
+    if stoch_k is not None:
+        if stoch_k <= 20: mr_score += 10
+        elif stoch_k >= 80: mr_score -= 10
+    mr_score = max(5, min(95, int(round(mr_score))))
+
+    mom20 = (price / c_list[-20] - 1.0) * 100.0 if len(c_list) >= 20 and c_list[-20] else 0.0
+    avg60 = sum(c_list[-60:]) / min(len(c_list), 60)
+    pa_score = 50
+    pa_score += 12 if mom20 > 3 else (-12 if mom20 < -3 else 0)
+    pa_score += 10 if price >= avg60 else -10
+    if drawdown_pct is not None:
+        pa_score += 8 if drawdown_pct >= -10 else (-10 if drawdown_pct <= -25 else 0)
+    pa_score = max(5, min(95, int(round(pa_score))))
+
+    mc_score = 50
+    if macro:
+        esc_cnt = macro.get("escapeCount") or 0
+        if esc_cnt >= 3: mc_score = 32
+        elif esc_cnt == 2: mc_score = 45
+        elif esc_cnt == 1: mc_score = 60
+        else: mc_score = 72
+    if above_ma100 is False:
+        mc_score = max(15, mc_score - 8)
+    elif above_ma100 is True:
+        mc_score = min(90, mc_score + 6)
+
+    perspectives = [
+        {"name": "추세 추종", "score": t_score, "verdict": _verdict(t_score)},
+        {"name": "평균 회귀·역발상", "score": mr_score, "verdict": _verdict(mr_score)},
+        {"name": "수급·가격행동", "score": pa_score, "verdict": _verdict(pa_score)},
+        {"name": "매크로·리스크", "score": mc_score, "verdict": _verdict(mc_score)},
+    ]
+    avg_sc = int(round(sum(p["score"] for p in perspectives) / 4.0))
+    v_counts = {}
+    for p in perspectives:
+        v_counts[p["verdict"]] = v_counts.get(p["verdict"], 0) + 1
+    top_v, top_c = max(v_counts.items(), key=lambda kv: kv[1])
+    agree_pct = int(round(top_c / 4.0 * 100))
+
+    return {
+        "ma100": round(ma100, 2) if ma100 else None,
+        "vsMa100Pct": vs_ma100_pct,
+        "aboveMa100": above_ma100,
+        "avg60": round(avg60, 2),
+        "entry1": entry1,
+        "entry1Pct": round((entry1 - price) / price * 100.0, 1),
+        "support2": support2,
+        "stopLoss": stop_loss,
+        "stopLossPct": round((stop_loss - price) / price * 100.0, 1),
+        "target1": target1,
+        "target1Pct": round((target1 - entry1) / entry1 * 100.0, 1),
+        "breakout": breakout,
+        "breakoutPct": round((breakout - price) / price * 100.0, 1),
+        "rr": rr,
+        "rrNow": rr_now,
+        "atr": round(atr, 2),
+        "atrPct": atr_pct,
+        "maxWeight": max_weight,
+        "buyConds": buy_conds,
+        "sellConds": sell_conds,
+        "buyMet": buy_met,
+        "sellMet": sell_met,
+        "perspectives": perspectives,
+        "avgScore": avg_sc,
+        "consensus": top_v,
+        "consensusCount": top_c,
+        "agreementPct": agree_pct,
+    }
+
+
+def overlay_realtime(payload, macro=None):
     rt = fetch_naver_realtime(payload["symbol"])
     if not rt:
-        return payload
+        out = dict(payload)
+        out["timing"] = compute_timing_pack(out.get("bars", []), out.get("price"), out.get("latest", {}), out.get("eval", {}), out.get("drawdownPct"), macro)
+        return out
     out = dict(payload)
     out["price"] = round(float(rt["price"]), 2)
     out["change"] = round(float(rt["change"]), 2)
@@ -736,6 +937,7 @@ def overlay_realtime(payload):
             "cci": cci[-1],
         }
         out["eval"] = evaluate_signals(c_list, ma5, ma20, ma60, rsi, cci)
+        out["timing"] = compute_timing_pack(bars, out["price"], out["latest"], out["eval"], out.get("drawdownPct"), macro)
     return out
 
 
@@ -761,6 +963,14 @@ def summarize(data, name_override=None):
         "mddFrom": data.get("mddFrom"),
         "latest": data["latest"],
         "eval": data["eval"],
+        "timing": {
+            "buyMet": data["timing"]["buyMet"],
+            "sellMet": data["timing"]["sellMet"],
+            "aboveMa100": data["timing"]["aboveMa100"],
+            "vsMa100Pct": data["timing"]["vsMa100Pct"],
+            "consensus": data["timing"]["consensus"],
+            "avgScore": data["timing"]["avgScore"],
+        } if data.get("timing") else None,
     }
 
 
@@ -1045,15 +1255,118 @@ def fetch_cnn_fear_greed(force=False):
     return stale
 
 
-def fetch_sentiment(force=False):
-    with ThreadPoolExecutor(max_workers=2) as ex:
+def fetch_us10y_sentiment(force=False):
+    now = int(time.time())
+    ck = "__SENT:US10Y"
+    stale = None
+    try:
+        with get_db() as conn:
+            row = conn.execute(
+                "SELECT fetched_at, payload FROM quote_cache WHERE symbol = ? AND range_key = ?",
+                (ck, "sent"),
+            ).fetchone()
+        if row:
+            stale = json.loads(row[1])
+            if not force and (now - row[0]) < SENT_TTL_SEC:
+                return stale
+    except Exception:
+        pass
+
+    try:
+        r = requests.get(
+            "https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=US10Y&requestMethod=itv&output=json",
+            headers=HEADERS,
+            timeout=5,
+        )
+        if r.status_code == 200:
+            qlist = (r.json().get("FormattedQuoteResult") or {}).get("FormattedQuote") or []
+            if qlist:
+                q = qlist[0]
+                last_s = str(q.get("last") or "").replace("%", "").replace(",", "").strip()
+                if last_s:
+                    val = round(float(last_s), 3)
+                    level = "5%대 · 긴축 압박" if val >= 5.0 else ("긴축 압박" if val >= 4.5 else "보통")
+                    item = {"price": val, "level": level}
+                    try:
+                        with get_db() as conn:
+                            conn.execute(
+                                "INSERT OR REPLACE INTO quote_cache (symbol, range_key, fetched_at, payload) VALUES (?, ?, ?, ?)",
+                                (ck, "sent", now, json.dumps(item)),
+                            )
+                    except Exception:
+                        pass
+                    return item
+    except Exception:
+        pass
+    return stale
+
+
+def _build_macro_frame(vix, us10y, indices=None, qqq_below_100=None):
+    dxy_val = None
+    if indices:
+        for idx in indices:
+            if idx.get("id") == "DXY" and idx.get("price") is not None:
+                dxy_val = float(idx["price"])
+    esc_reasons = []
+    rec_reasons = []
+    if dxy_val is not None:
+        if dxy_val >= 106: esc_reasons.append(f"DXY {dxy_val:.2f}≥106")
+        else: rec_reasons.append(f"DXY {dxy_val:.2f}<106")
+    if us10y and us10y.get("price") is not None:
+        y = float(us10y["price"])
+        if y >= 4.5: esc_reasons.append(f"미10년물 {y:.3f}%≥4.5%")
+        else: rec_reasons.append(f"미10년물 {y:.3f}%<4.5%")
+    if vix and vix.get("price") is not None:
+        v = float(vix["price"])
+        if v >= 20: esc_reasons.append(f"VIX {v:.2f}≥20")
+        else: rec_reasons.append(f"VIX {v:.2f}<20")
+    if qqq_below_100 is True:
+        esc_reasons.append("QQQ 100일선 하회")
+    elif qqq_below_100 is False:
+        rec_reasons.append("QQQ 100일선 상회")
+    esc_cnt = len(esc_reasons)
+    rec_cnt = len([r for r in rec_reasons if not r.startswith("DXY")])
+    if esc_cnt >= 3:
+        regime = "강력 방어 · 현금 확대"
+        guide = "현금 50% 이상 · 신규 비중 30% 이하"
+    elif esc_cnt == 2:
+        regime = "주의 · 분할 접근"
+        guide = "현금 30% 유지 · 지지선 확인 후 분할"
+    else:
+        regime = "공격 가능 · 추세 추종"
+        guide = "리스크 양호 · 원칙대로 분할 대응"
+    return {
+        "escapeCount": esc_cnt,
+        "escapeTotal": 4,
+        "escapeReasons": esc_reasons,
+        "recoverCount": rec_cnt,
+        "recoverTotal": 3,
+        "recoverReasons": [r for r in rec_reasons if not r.startswith("DXY")],
+        "regime": regime,
+        "guide": guide,
+        "dxy": dxy_val,
+    }
+
+
+def fetch_sentiment(force=False, indices=None, qqq_below_100=None):
+    with ThreadPoolExecutor(max_workers=3) as ex:
         vf = ex.submit(fetch_vix_sentiment, force)
         ff = ex.submit(fetch_cnn_fear_greed, force)
+        yf = ex.submit(fetch_us10y_sentiment, force)
         vix = vf.result()
         fg = ff.result()
+        us10y = yf.result()
+    if indices is None:
+        try:
+            indices = fetch_indices(False)
+        except Exception:
+            indices = None
+    macro = _build_macro_frame(vix, us10y, indices=indices, qqq_below_100=qqq_below_100)
     return {
         "vix": vix,
         "fearGreed": fg,
+        "us10y": us10y,
+        "macro": macro,
         "updatedAt": datetime.now(timezone(timedelta(hours=9))).strftime("%m/%d %H:%M KST"),
     }
 
@@ -1154,10 +1467,14 @@ def api_load():
 
     with ThreadPoolExecutor(max_workers=8) as ex:
         idx_fut = ex.submit(fetch_indices, False)
-        sent_fut = ex.submit(fetch_sentiment, False)
         items = list(ex.map(_load_entry, wl))
         indices = idx_fut.result()
-        sentiment = sent_fut.result()
+    qqq_below = None
+    for it in items:
+        if it.get("symbol") == "QQQ" and it.get("timing") and it["timing"].get("aboveMa100") is not None:
+            qqq_below = not it["timing"]["aboveMa100"]
+            break
+    sentiment = fetch_sentiment(False, indices=indices, qqq_below_100=qqq_below)
     return jsonify(indices=indices, sentiment=sentiment, watchlist=items, defaults=DEFAULT_WATCHLIST)
 
 
@@ -1213,7 +1530,8 @@ def api_quote():
     interval = "1wk" if request.args.get("interval") == "1wk" else "1d"
     force = request.args.get("force") == "1"
     try:
-        data = overlay_realtime(fetch_chart(sym, interval=interval, force=force))
+        sent = fetch_sentiment(False)
+        data = overlay_realtime(fetch_chart(sym, interval=interval, force=force), macro=sent.get("macro"))
         data["interval"] = interval
         return jsonify(data)
     except Exception as e:

@@ -942,6 +942,135 @@ html, body {
   border-color: rgba(245, 158, 11, 0.5);
   color: #F59E0B;
 }
+
+/* ── Macro Defense Frame ── */
+.macro-box {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+}
+.macro-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.macro-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink);
+}
+.macro-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  margin-bottom: 6px;
+}
+.macro-stat {
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.macro-stat-lbl { font-size: 10.5px; font-weight: 700; color: var(--ink-muted); }
+.macro-stat-val { font-family: var(--font-mono); font-size: 14px; font-weight: 800; margin-top: 2px; }
+.macro-stat-val.warn { color: #F59E0B; }
+.macro-stat-val.bad  { color: var(--sell); }
+.macro-stat-val.good { color: var(--buy); }
+.macro-note {
+  font-size: 11px;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+/* ── Detail Sheet: Guardrails / 4-Cond / Scorecard ── */
+.tm-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  padding: 11px 12px;
+  margin-bottom: 10px;
+}
+.tm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.tm-title { font-size: 12.5px; font-weight: 800; color: var(--ink); }
+.tm-sub { font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: var(--ink-muted); }
+
+.guard-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.guard-cell {
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+  padding: 8px 10px;
+}
+.guard-lbl { font-size: 10.5px; font-weight: 700; color: var(--ink-muted); }
+.guard-val { font-family: var(--font-mono); font-size: 14px; font-weight: 800; margin-top: 2px; }
+.guard-pct { font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-muted); margin-top: 1px; }
+.guard-cell.buy .guard-val { color: var(--buy); }
+.guard-cell.sell .guard-val { color: var(--sell); }
+.guard-cell.brk .guard-val { color: #5CA4FF; }
+
+.cond-group-lbl {
+  font-size: 11px;
+  font-weight: 800;
+  margin: 6px 0 5px;
+  color: var(--ink-muted);
+}
+.cond-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+.cond-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  font-size: 11px;
+}
+.cond-chip.met-buy { border-color: var(--buy); background: var(--buy-bg); color: var(--buy); font-weight: 800; }
+.cond-chip.met-sell { border-color: var(--sell); background: var(--sell-bg); color: var(--sell); font-weight: 800; }
+.cond-chip .cv { font-family: var(--font-mono); font-weight: 700; }
+
+.sc-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 30px 36px;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  margin-top: 6px;
+}
+.sc-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.sc-fill { height: 100%; border-radius: 999px; background: #5CA4FF; }
+.sc-fill.buy { background: var(--buy); }
+.sc-fill.sell { background: var(--sell); }
+.sc-fill.wait { background: #F59E0B; }
+.sc-num { font-family: var(--font-mono); font-weight: 800; text-align: right; }
+.sc-v { font-size: 10.5px; font-weight: 800; text-align: right; }
+.sc-v.buy { color: var(--buy); }
+.sc-v.sell { color: var(--sell); }
+.sc-v.wait { color: var(--ink-muted); }
 </style>
 <meta name="theme-color" content="#0D1117">
 <meta name="mobile-web-app-capable" content="yes">
@@ -1317,6 +1446,8 @@ html, body {
                 <span class="sym">${esc(it.symbol.replace(".KS", "").replace(".KQ", ""))}</span>
                 ${alertPill || `<span class="mkt-pill">${esc(it.market)}</span>`}
                 ${it.marketState === "OPEN" ? `<span class="mkt-pill" style="color:var(--buy);background:var(--buy-bg);">● LIVE</span>` : ""}
+                ${(it.timing && it.timing.aboveMa100 === false) ? `<span class="mkt-pill" style="color:#F59E0B;background:rgba(245,158,11,0.14);">100선↓</span>` : ""}
+                ${(it.timing && it.timing.buyMet >= 2) ? `<span class="rsi-pill buy">매수 ${it.timing.buyMet}/4</span>` : (it.timing && it.timing.sellMet >= 2) ? `<span class="rsi-pill sell">매도 ${it.timing.sellMet}/4</span>` : ""}
                 ${(getTargetAlert(it.symbol).buy || getTargetAlert(it.symbol).sell) ? `<span class="mkt-pill" title="목표가 알림 설정됨">🔔</span>` : ""}
               </div>
               <div class="stock-name">${esc(it.name)}</div>
@@ -1471,7 +1602,35 @@ html, body {
     const parts = [];
     if (vix) parts.push(`VIX ${Number(vix.price).toFixed(2)} ${vix.level}`);
     if (fg) parts.push(`공포탐욕 ${fg.scoreInt} ${fg.ratingKo}`);
+    if (sentiment.us10y) parts.push(`미10년물 ${Number(sentiment.us10y.price).toFixed(3)}%`);
     const diagMain = `${parts.join(" · ")} — 시장은 ${tempDesc}.`;
+
+    const macro = sentiment.macro;
+    let macroHtml = "";
+    if (macro) {
+      const mCls = macro.escapeCount >= 3 ? "bad" : (macro.escapeCount === 2 ? "warn" : "good");
+      const escCls = macro.escapeCount >= 3 ? "bad" : (macro.escapeCount >= 2 ? "warn" : "good");
+      const recCls = macro.recoverCount >= 2 ? "good" : "warn";
+      macroHtml = `
+        <div class="macro-box">
+          <div class="macro-head">
+            <span class="macro-title">매크로 방어 프레임</span>
+            <span class="sent-pill ${mCls}">${esc(macro.regime)}</span>
+          </div>
+          <div class="macro-grid">
+            <div class="macro-stat">
+              <div class="macro-stat-lbl">탈출 단계 경고</div>
+              <div class="macro-stat-val ${escCls}">${macro.escapeCount}/${macro.escapeTotal} ${macro.escapeCount >= 3 ? "경고" : (macro.escapeCount >= 2 ? "주의" : "안정")}</div>
+            </div>
+            <div class="macro-stat">
+              <div class="macro-stat-lbl">회복 단계</div>
+              <div class="macro-stat-val ${recCls}">${macro.recoverCount}/${macro.recoverTotal} ${macro.recoverCount >= 3 ? "회복" : "미회복"}</div>
+            </div>
+          </div>
+          <div class="macro-note">${esc(macro.guide)}${macro.escapeReasons && macro.escapeReasons.length ? " · " + esc(macro.escapeReasons.join(", ")) : ""}</div>
+        </div>
+      `;
+    }
 
     const subParts = [];
     if (osSyms.length) subParts.push(`${osSyms.join("·")} 과매도`);
@@ -1488,6 +1647,7 @@ html, body {
       </div>
       ${vixHtml}
       ${fgHtml}
+      ${macroHtml}
       <div class="sent-diag">
         <div class="sent-diag-lbl">현재 시장 진단</div>
         <div class="sent-diag-main">${esc(diagMain)}</div>
@@ -1781,6 +1941,75 @@ html, body {
           if (!cached || cached.isEtf || !cached.earnings) return "";
           const e = cached.earnings;
           return `<div class="earn-detail-box ${e.isSoon ? "soon" : ""}"><span>${e.isSoon ? "⚠ 실적 발표 임박" : "다음 실적 발표 예상일"}</span><strong>${esc(e.label)}${e.isEstimate ? " (예상)" : ""}</strong></div>`;
+        })()}
+        ${(function() {
+          const tm = data.timing;
+          if (!tm) return "";
+          const c = data.currency;
+          const vCls = v => v === "매수" ? "buy" : (v === "회피" ? "sell" : "wait");
+          return `
+            <div class="tm-card">
+              <div class="tm-head">
+                <span class="tm-title">🛡️ 가격 안전장치 4</span>
+                <span class="tm-sub">손익비 1:${tm.rr} · 비중 ${esc(tm.maxWeight)} · ATR ${tm.atrPct}%</span>
+              </div>
+              <div class="guard-grid">
+                <div class="guard-cell buy">
+                  <div class="guard-lbl">1차 진입가</div>
+                  <div class="guard-val">${fmtPrice(tm.entry1, c)}</div>
+                  <div class="guard-pct">${tm.entry1Pct > 0 ? "+" : ""}${tm.entry1Pct}% · 2차 ${fmtPrice(tm.support2, c)}</div>
+                </div>
+                <div class="guard-cell sell">
+                  <div class="guard-lbl">최종 손절가</div>
+                  <div class="guard-val">${fmtPrice(tm.stopLoss, c)}</div>
+                  <div class="guard-pct">현재 대비 ${tm.stopLossPct}%</div>
+                </div>
+                <div class="guard-cell buy">
+                  <div class="guard-lbl">1차 분할 익절</div>
+                  <div class="guard-val">${fmtPrice(tm.target1, c)}</div>
+                  <div class="guard-pct">1차 매수 대비 +${tm.target1Pct}%</div>
+                </div>
+                <div class="guard-cell brk">
+                  <div class="guard-lbl">상단 돌파 · 홀딩</div>
+                  <div class="guard-val">${fmtPrice(tm.breakout, c)}</div>
+                  <div class="guard-pct">현재 대비 ${tm.breakoutPct > 0 ? "+" : ""}${tm.breakoutPct}%</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="tm-card">
+              <div class="tm-head">
+                <span class="tm-title">✅ 매수·매도 4조건 체크</span>
+                <span class="tm-sub">${tm.ma100 ? `100일선 ${fmtPrice(tm.ma100, c)} (${tm.vsMa100Pct > 0 ? "+" : ""}${tm.vsMa100Pct}%)` : ""}</span>
+              </div>
+              <div class="cond-group-lbl">매수 4조건 (${tm.buyMet}/4 충족 · 4개 동시 권장)</div>
+              <div class="cond-grid">
+                ${tm.buyConds.map(x => `<div class="cond-chip ${x.met ? "met-buy" : ""}"><span>${esc(x.key)} ${esc(x.rule)}</span><span class="cv">${x.val != null ? x.val : "-"}</span></div>`).join("")}
+              </div>
+              <div class="cond-group-lbl">매도 4조건 (${tm.sellMet}/4 충족 · 3개 이상 참고)</div>
+              <div class="cond-grid">
+                ${tm.sellConds.map(x => `<div class="cond-chip ${x.met ? "met-sell" : ""}"><span>${esc(x.key)} ${esc(x.rule)}</span><span class="cv">${x.val != null ? x.val : "-"}</span></div>`).join("")}
+              </div>
+            </div>
+
+            <div class="tm-card">
+              <div class="tm-head">
+                <span class="tm-title">🧭 다중 관점 스코어카드</span>
+                <span class="tm-sub">${tm.avgScore}/100 · ${esc(tm.consensus)} 합의 ${tm.agreementPct}%</span>
+              </div>
+              ${tm.perspectives.map(p => {
+                const cl = vCls(p.verdict);
+                return `
+                  <div class="sc-row">
+                    <span>${esc(p.name)}</span>
+                    <div class="sc-bar"><div class="sc-fill ${cl}" style="width:${p.score}%"></div></div>
+                    <span class="sc-num">${p.score}</span>
+                    <span class="sc-v ${cl}">${esc(p.verdict)}</span>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          `;
         })()}
         <div class="form-label">매수·매도 참고 근거 (${data.eval.score > 0 ? "+" : ""}${data.eval.score}점)</div>
         <div class="reason-list">
