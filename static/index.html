@@ -1256,6 +1256,64 @@ html, body {
 }
 .tab-pane { display: none; min-width: 0; }
 .tab-pane.active { display: block; }
+
+/* ── Chart Search Bar ── */
+.ch-search-wrap { position: relative; margin-bottom: 8px; }
+.ch-search-input {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 14px 0 38px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  outline: none;
+}
+.ch-search-input:focus { border-color: var(--ink); }
+.ch-search-icon {
+  position: absolute;
+  left: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ink-muted);
+  font-size: 14px;
+  pointer-events: none;
+}
+.ch-search-res {
+  display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 46px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  z-index: 30;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.ch-search-res.open { display: block; }
+.ch-s-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.ch-s-item:last-child { border-bottom: none; }
+.ch-s-item:hover, .ch-s-item:active { background: var(--surface-2); }
 </style>
 <meta name="theme-color" content="#0D1117">
 <meta name="mobile-web-app-capable" content="yes">
@@ -1287,6 +1345,8 @@ html, body {
   </nav>
 
   <div class="tab-pane active" id="paneOverview">
+    <div class="sym-chips" id="overviewChips" aria-label="관심 종목 바로보기"></div>
+
     <section class="idx-grid" id="idxStrip" aria-label="주요 지수">
       <div class="idx-card"><div class="idx-name">S&amp;P 500</div><div class="idx-val">-</div><div class="idx-chg flat">-</div></div>
       <div class="idx-card"><div class="idx-name">나스닥</div><div class="idx-val">-</div><div class="idx-chg flat">-</div></div>
@@ -1325,6 +1385,11 @@ html, body {
   </div>
 
   <div class="tab-pane" id="paneChart">
+    <div class="ch-search-wrap">
+      <span class="ch-search-icon">🔍</span>
+      <input type="search" class="ch-search-input" id="chartSearchInput" placeholder="종목명 · 티커 검색 (예: 구글, NVDA, 삼성전자)" autocomplete="off">
+      <div class="ch-search-res" id="chartSearchRes"></div>
+    </div>
     <div class="sym-chips" id="chartChips"></div>
     <div id="tabChartBody"><div class="empty-box">종목 차트를 불러오는 중…</div></div>
   </div>
@@ -2643,6 +2708,7 @@ html, body {
         items = items.filter(it => it.symbol !== symbol);
         closeSheet();
         renderList();
+        syncAllChips();
       });
     } catch (e) {
       openSheet(`
@@ -2660,6 +2726,7 @@ html, body {
         items = items.filter(it => it.symbol !== symbol);
         closeSheet();
         renderList();
+        syncAllChips();
       });
     }
   }
@@ -2702,6 +2769,8 @@ html, body {
           const name = btn.dataset.name || sym;
           const mkt = btn.dataset.mkt || (sym.endsWith(".KS") || sym.endsWith(".KQ") ? "KR" : "US");
           sSet("sym:" + sym, JSON.stringify({ symbol: sym, name, market: mkt }));
+          tabSymbol = sym;
+          syncAllChips();
           closeSheet();
           refreshWatchlist(false);
         });
@@ -2887,17 +2956,26 @@ html, body {
     const el = document.getElementById(containerId);
     if (!el) return;
     const defs = getWatchlistDefs();
-    if (!defs.find(d => d.symbol === tabSymbol) && defs.length) tabSymbol = defs[0].symbol;
-    el.innerHTML = defs.map(d => `<button type="button" class="sym-chip ${d.symbol === tabSymbol ? "active" : ""}" data-tchip="${esc(d.symbol)}">${esc(d.name)}</button>`).join("");
+    if (!defs.find(d => d.symbol === tabSymbol) && defs.length && containerId !== "overviewChips" && !tabSymbol) tabSymbol = defs[0].symbol;
+    el.innerHTML = defs.map(d => `<button type="button" class="sym-chip ${d.symbol === tabSymbol && containerId !== "overviewChips" ? "active" : ""}" data-tchip="${esc(d.symbol)}">${esc(d.name)}</button>`).join("");
     el.querySelectorAll("[data-tchip]").forEach(btn => {
       btn.addEventListener("click", () => {
         tabSymbol = btn.dataset.tchip;
-        renderTickerChips("chartChips");
-        renderTickerChips("scoreChips");
+        syncAllChips();
+        if (containerId === "overviewChips") {
+          switchMainTab("chart");
+          return;
+        }
         if (activeMainTab === "chart") loadTabQuote(tabSymbol, tabTf, "chart");
         if (activeMainTab === "score") loadTabQuote(tabSymbol, "1d", "score");
       });
     });
+  }
+
+  function syncAllChips() {
+    renderTickerChips("overviewChips");
+    renderTickerChips("chartChips");
+    renderTickerChips("scoreChips");
   }
 
   async function loadTabQuote(symbol, interval, target) {
@@ -2931,15 +3009,20 @@ html, body {
     const recentSigs = (data.signalMarkers || []).slice().reverse().slice(0, 5);
     const chgCls = data.changePct > 0 ? "up" : data.changePct < 0 ? "down" : "flat";
     const sign = data.changePct > 0 ? "+" : "";
+    const inWatch = getWatchlistDefs().some(d => d.symbol === symbol);
     el.innerHTML = `
       <div class="tm-card">
-        <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px;">
+        <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
           <div>
-            <strong style="font-size:17px;">${esc(symbol.replace(".KS","").replace(".KQ",""))}</strong>
+            <strong style="font-size:17px;">${esc(data.name || symbol.replace(".KS","").replace(".KQ",""))}</strong>
+            <span class="tm-sub" style="margin-left:4px;">${esc(symbol.replace(".KS","").replace(".KQ",""))}</span>
             <span class="price" style="font-size:17px;margin-left:6px;">${fmtPrice(data.price, data.currency)}</span>
             <span class="chg ${chgCls}" style="margin-left:4px;">${sign}${Number(data.changePct).toFixed(2)}%</span>
           </div>
-          <span class="sig-badge ${data.eval.signal}">${esc(data.eval.label)}</span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            ${!inWatch ? `<button type="button" class="ch-pill active" id="tabAddWatchBtn">+ 관심 추가</button>` : ""}
+            <span class="sig-badge ${data.eval.signal}">${esc(data.eval.label)}</span>
+          </div>
         </div>
         <div class="ch-row">
           <button type="button" class="ch-pill ${tf === "1d" ? "active" : ""}" data-ttf="1d">일봉</button>
@@ -2990,6 +3073,16 @@ html, body {
       el.querySelector("#tabProWrap").innerHTML = p.svg;
       el.querySelector("#tChRange").textContent = p.rangeText;
     };
+    const addWatchBtn = el.querySelector("#tabAddWatchBtn");
+    if (addWatchBtn) {
+      addWatchBtn.addEventListener("click", () => {
+        const mkt = symbol.endsWith(".KS") || symbol.endsWith(".KQ") ? "KR" : "US";
+        sSet("sym:" + symbol, JSON.stringify({ symbol, name: data.name || symbol, market: mkt }));
+        addWatchBtn.remove();
+        syncAllChips();
+        refreshWatchlist(false);
+      });
+    }
     el.querySelectorAll("[data-ttf]").forEach(b => b.addEventListener("click", () => { tabTf = b.dataset.ttf; chState.offset = 0; loadTabQuote(symbol, tabTf, "chart"); }));
     el.querySelectorAll("[data-tcr]").forEach(b => b.addEventListener("click", () => { chState.range = Number(b.dataset.tcr); chState.offset = 0; el.querySelectorAll("[data-tcr]").forEach(x => x.classList.toggle("active", x === b)); redraw(); }));
     el.querySelectorAll("[data-tct]").forEach(b => b.addEventListener("click", () => { const k = b.dataset.tct; chState[k] = !chState[k]; b.classList.toggle("active", chState[k]); redraw(); }));
@@ -3081,6 +3174,45 @@ html, body {
   document.querySelectorAll(".main-tab").forEach(btn => {
     btn.addEventListener("click", () => switchMainTab(btn.dataset.mtab));
   });
+
+  // Chart tab live search
+  (function bindChartSearch() {
+    const inp = document.getElementById("chartSearchInput");
+    const resBox = document.getElementById("chartSearchRes");
+    if (!inp || !resBox) return;
+    let tmr = null;
+    inp.addEventListener("input", () => {
+      clearTimeout(tmr);
+      const q = inp.value.trim();
+      if (!q) { resBox.classList.remove("open"); resBox.innerHTML = ""; return; }
+      tmr = setTimeout(async () => {
+        try {
+          const r = await fetch(`api/search?q=${encodeURIComponent(q)}`);
+          const d = await r.json();
+          const list = d.results || [];
+          if (!list.length) {
+            resBox.innerHTML = `<div style="padding:12px 14px;color:var(--ink-muted);font-size:12.5px;">검색 결과가 없어요</div>`;
+          } else {
+            resBox.innerHTML = list.map(it => `<button type="button" class="ch-s-item" data-csym="${esc(it.symbol)}" data-cname="${esc(it.name || it.symbol)}"><span><strong>${esc(it.name || it.symbol)}</strong> <span class="tm-sub">${esc(it.symbol)}</span></span><span class="tm-sub">${it.market === "KR" ? "KR" : "US"}</span></button>`).join("");
+            resBox.querySelectorAll("[data-csym]").forEach(btn => {
+              btn.addEventListener("click", () => {
+                tabSymbol = btn.dataset.csym.toUpperCase();
+                inp.value = btn.dataset.cname || tabSymbol;
+                resBox.classList.remove("open");
+                syncAllChips();
+                loadTabQuote(tabSymbol, tabTf, "chart");
+              });
+            });
+          }
+          resBox.classList.add("open");
+        } catch (e) {}
+      }, 220);
+    });
+    document.addEventListener("click", e => {
+      if (!e.target.closest(".ch-search-wrap")) resBox.classList.remove("open");
+    });
+  })();
+  syncAllChips();
 
   function renderFg6(d) {
     const el = document.getElementById("fg6Card");
