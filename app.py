@@ -1956,6 +1956,41 @@ def _ensure_push_tables():
         )
 
 
+@app.route("/api/ledger-sync", methods=["GET", "POST", "OPTIONS"])
+def api_ledger_sync():
+    _ensure_push_tables()
+    cors_headers = {
+        "Access-Control-Allow-Origin": "https://hermes512.github.io",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type",
+    }
+    if request.method == "OPTIONS":
+        return ("", 204, cors_headers)
+    if request.method == "POST":
+        body = request.get_json(silent=True) or {}
+        vals = body.get("values")
+        if not isinstance(vals, dict):
+            return jsonify(ok=False, error="invalid values"), 400, cors_headers
+        now = int(time.time())
+        with get_db() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO sync_state (k, v, updated_at) VALUES ('ledger', ?, ?)",
+                (json.dumps(vals, ensure_ascii=False), now),
+            )
+        return jsonify(ok=True, updatedAt=now, count=len(vals)), 200, cors_headers
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT v, updated_at FROM sync_state WHERE k = 'ledger'"
+        ).fetchone()
+    if not row:
+        return jsonify(ok=True, values={}, updatedAt=0), 200, cors_headers
+    try:
+        vals = json.loads(row[0] or "{}")
+    except Exception:
+        vals = {}
+    return jsonify(ok=True, values=vals, updatedAt=row[1] or 0), 200, cors_headers
+
+
 @app.route("/api/sync", methods=["GET", "POST"])
 def api_sync():
     _ensure_push_tables()
