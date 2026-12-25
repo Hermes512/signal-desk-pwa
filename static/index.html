@@ -1071,6 +1071,83 @@ html, body {
 .sc-v.buy { color: var(--buy); }
 .sc-v.sell { color: var(--sell); }
 .sc-v.wait { color: var(--ink-muted); }
+
+/* ── Pro Candlestick Chart Controls ── */
+.ch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 7px;
+}
+.ch-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  margin-right: 2px;
+}
+.ch-pill {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  min-height: 30px;
+}
+.ch-pill.active {
+  background: #F8FAFC;
+  color: #0F172A;
+  border-color: #F8FAFC;
+}
+.ch-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 7px;
+}
+.ch-nav-btns { display: flex; gap: 5px; }
+.ch-nav-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  min-height: 32px;
+}
+.sig-hist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+}
+.sig-hist-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  font-size: 11.5px;
+}
+.sig-tag {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.sig-tag.buy { color: var(--buy); background: var(--buy-bg); }
+.sig-tag.sell { color: #60A5FA; background: rgba(59, 130, 246, 0.16); }
 </style>
 <meta name="theme-color" content="#0D1117">
 <meta name="mobile-web-app-capable" content="yes">
@@ -1844,8 +1921,164 @@ html, body {
   function closeSheet() { backdrop.classList.remove("open"); }
   backdrop.addEventListener("click", e => { if (e.target === backdrop) closeSheet(); });
 
+  // Pro interactive chart state (persists while switching toggles inside sheet)
+  const chState = {
+    range: 120,     // 60 | 120 | 250 | 0 (all)
+    offset: 0,      // bars back from latest
+    showMa: true,
+    showBb: true,
+    showSig: true,
+    showLvl: true,
+    isLog: false,
+  };
+
+  function renderProChart(data) {
+    const bars = data.bars || [];
+    const total = bars.length;
+    if (!total) return `<div class="empty-box">차트 데이터가 없어요.</div>`;
+    const win = chState.range === 0 ? total : Math.min(chState.range, total);
+    const maxOff = Math.max(0, total - win);
+    if (chState.offset > maxOff) chState.offset = maxOff;
+    if (chState.offset < 0) chState.offset = 0;
+    const endIdx = total - chState.offset;
+    const startIdx = Math.max(0, endIdx - win);
+
+    const vBars = bars.slice(startIdx, endIdx);
+    const vMa5 = (data.ma5 || []).slice(startIdx, endIdx);
+    const vMa20 = (data.ma20 || []).slice(startIdx, endIdx);
+    const vMa60 = (data.ma60 || []).slice(startIdx, endIdx);
+    const vMa100 = (data.ma100 || []).slice(startIdx, endIdx);
+    const vBbU = (data.bbUpper || []).slice(startIdx, endIdx);
+    const vBbL = (data.bbLower || []).slice(startIdx, endIdx);
+
+    const tm = data.timing || null;
+    const supVal = tm && tm.entry1 ? Number(tm.entry1) : null;
+    const tgtVal = tm && tm.target1 ? Number(tm.target1) : null;
+
+    let lows = vBars.map(b => b.low);
+    let highs = vBars.map(b => b.high);
+    if (chState.showBb) {
+      vBbL.forEach(v => { if (v != null) lows.push(v); });
+      vBbU.forEach(v => { if (v != null) highs.push(v); });
+    }
+    if (chState.showLvl) {
+      if (supVal) lows.push(supVal);
+      if (tgtVal) highs.push(tgtVal);
+    }
+    if (chState.showMa) {
+      vMa100.forEach(v => { if (v != null) { lows.push(v); highs.push(v); } });
+    }
+    const minRaw = Math.min(...lows);
+    const maxRaw = Math.max(...highs);
+    const pad = (maxRaw - minRaw) * 0.06 || 1;
+    const loP = Math.max(0.01, minRaw - pad);
+    const hiP = maxRaw + pad;
+
+    const W = 680, H = 260, PL = 10, PR = 62, PT = 14, PB = 22;
+    const pw = W - PL - PR;
+    const ph = H - PT - PB;
+    const tx = i => PL + (i + 0.5) / vBars.length * pw;
+    const tr = v => chState.isLog ? Math.log(Math.max(0.01, v)) : v;
+    const loT = tr(loP), hiT = tr(hiP);
+    const ty = v => PT + ph - ((tr(v) - loT) / ((hiT - loT) || 1)) * ph;
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">`;
+
+    // Horizontal grid + right Y-axis labels
+    for (let g = 0; g <= 4; g++) {
+      const y = PT + (ph * g) / 4;
+      const val = chState.isLog ? Math.exp(hiT - ((hiT - loT) * g) / 4) : (hiP - ((hiP - loP) * g) / 4);
+      const lbl = data.currency === "KRW" ? Math.round(val).toLocaleString("ko-KR") : val.toFixed(1);
+      svg += `<line x1="${PL}" y1="${y.toFixed(1)}" x2="${W - PR}" y2="${y.toFixed(1)}" stroke="rgba(148,163,184,0.14)" stroke-width="1"/>`;
+      svg += `<text x="${W - PR + 5}" y="${(y + 3.5).toFixed(1)}" fill="#94A3B8" font-size="10.5" font-family="monospace">${lbl}</text>`;
+    }
+
+    // Bollinger shaded band
+    if (chState.showBb) {
+      let upPts = [], loPts = [];
+      for (let i = 0; i < vBars.length; i++) {
+        if (vBbU[i] != null && vBbL[i] != null) {
+          upPts.push(`${tx(i).toFixed(1)},${ty(vBbU[i]).toFixed(1)}`);
+          loPts.unshift(`${tx(i).toFixed(1)},${ty(vBbL[i]).toFixed(1)}`);
+        }
+      }
+      if (upPts.length >= 2) {
+        svg += `<polygon points="${upPts.concat(loPts).join(" ")}" fill="rgba(148,163,184,0.10)" stroke="none"/>`;
+      }
+    }
+
+    // Candles (KR style matching screenshot: up=red, down=blue)
+    const cw = Math.max(1.8, Math.min(8, (pw / vBars.length) * 0.62));
+    for (let i = 0; i < vBars.length; i++) {
+      const b = vBars[i];
+      const up = b.close >= b.open;
+      const col = up ? "#EF4444" : "#3B82F6";
+      const x = tx(i);
+      const yh = ty(b.high), yl = ty(b.low);
+      const yo = ty(b.open), yc = ty(b.close);
+      const top = Math.min(yo, yc);
+      const h = Math.max(1.5, Math.abs(yc - yo));
+      svg += `<line x1="${x.toFixed(1)}" y1="${yh.toFixed(1)}" x2="${x.toFixed(1)}" y2="${yl.toFixed(1)}" stroke="${col}" stroke-width="1"/>`;
+      svg += `<rect x="${(x - cw / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${cw.toFixed(1)}" height="${h.toFixed(1)}" fill="${col}" rx="0.5"/>`;
+    }
+
+    // Moving averages
+    const drawLine = (arr, color, dash) => {
+      let pts = [];
+      for (let i = 0; i < arr.length; i++) {
+        if (arr[i] != null) pts.push(`${tx(i).toFixed(1)},${ty(arr[i]).toFixed(1)}`);
+      }
+      if (pts.length >= 2) {
+        svg += `<polyline fill="none" stroke="${color}" stroke-width="1.4" ${dash ? `stroke-dasharray="${dash}"` : ""} points="${pts.join(" ")}"/>`;
+      }
+    };
+    if (chState.showMa) {
+      drawLine(vMa5, "#F59E0B", "");
+      drawLine(vMa20, "#22D3EE", "");
+      drawLine(vMa60, "#A855F7", "");
+      drawLine(vMa100, "#CBD5E1", "3,3");
+    }
+
+    // Support / Target horizontal lines + right pill tags
+    const drawLevel = (val, label, bg) => {
+      if (!val || val < loP || val > hiP) return;
+      const y = ty(val);
+      const disp = data.currency === "KRW" ? Math.round(val).toLocaleString("ko-KR") : Math.round(val);
+      svg += `<line x1="${PL}" y1="${y.toFixed(1)}" x2="${W - PR}" y2="${y.toFixed(1)}" stroke="${bg}" stroke-width="1.2" stroke-dasharray="4,3"/>`;
+      svg += `<rect x="${W - PR + 2}" y="${(y - 8).toFixed(1)}" width="58" height="16" rx="3" fill="${bg}"/>`;
+      svg += `<text x="${W - PR + 31}" y="${(y + 3.5).toFixed(1)}" text-anchor="middle" fill="#0B0F17" font-size="9.5" font-weight="800" font-family="monospace">${label} ${disp}</text>`;
+    };
+    if (chState.showLvl) {
+      drawLevel(tgtVal, "익절", "#F59E0B");
+      drawLevel(supVal, "지지", "#10B981");
+    }
+
+    // Buy / Sell signal markers
+    if (chState.showSig && Array.isArray(data.signalMarkers)) {
+      data.signalMarkers.forEach(m => {
+        if (m.idx < startIdx || m.idx >= endIdx) return;
+        const li = m.idx - startIdx;
+        const x = tx(li);
+        const y = m.kind === "buy" ? ty(vBars[li].low) + 12 : ty(vBars[li].high) - 10;
+        const bg = m.kind === "buy" ? "#10B981" : "#3B82F6";
+        const txt = m.kind === "buy" ? "매수" : "매도";
+        svg += `<rect x="${(x - 13).toFixed(1)}" y="${(y - 7).toFixed(1)}" width="26" height="14" rx="4" fill="${bg}"/>`;
+        svg += `<text x="${x.toFixed(1)}" y="${(y + 3).toFixed(1)}" text-anchor="middle" fill="#FFFFFF" font-size="8.5" font-weight="800">${txt}</text>`;
+      });
+    }
+
+    // X-axis dates
+    const d0 = vBars[0].date, dm = vBars[Math.floor(vBars.length / 2)].date, d1 = vBars[vBars.length - 1].date;
+    svg += `<text x="${PL}" y="${H - 5}" fill="#94A3B8" font-size="10" font-family="monospace">${d0}</text>`;
+    svg += `<text x="${(PL + (W - PR)) / 2}" y="${H - 5}" text-anchor="middle" fill="#94A3B8" font-size="10" font-family="monospace">${dm}</text>`;
+    svg += `<text x="${W - PR}" y="${H - 5}" text-anchor="end" fill="#94A3B8" font-size="10" font-family="monospace">${d1}</text>`;
+    svg += `</svg>`;
+    return { svg, rangeText: `${d0} ~ ${d1} · ${vBars.length}봉`, maxOff };
+  }
+
   async function openDetailSheet(symbol, interval) {
-    const tf = interval === "1wk" ? "1wk" : "1d";
+    const tf = (interval === "1wk" || interval === "1mo") ? interval : "1d";
+    const tfLabel = tf === "1mo" ? "월봉" : (tf === "1wk" ? "주봉" : "일봉");
     const defs = getWatchlistDefs();
     const def = defs.find(d => d.symbol === symbol);
     const displayName = (def && def.name) || symbol;
@@ -1853,7 +2086,7 @@ html, body {
       <div class="sheet-head">
         <div>
           <h3 class="sheet-title">${esc(symbol.replace(".KS", "").replace(".KQ", ""))} · ${esc(displayName)}</h3>
-          <div class="subtitle">${tf === "1wk" ? "주봉" : "일봉"} 차트와 지표를 계산하고 있어요…</div>
+          <div class="subtitle">${tfLabel} 차트와 지표를 계산하고 있어요…</div>
         </div>
         <button type="button" class="close-btn" data-close>×</button>
       </div>
@@ -1872,6 +2105,8 @@ html, body {
       const cciAll = data.cci.filter(v => v != null);
       const cciMin = Math.min(-180, ...cciAll);
       const cciMax = Math.max(180, ...cciAll);
+      const pro = renderProChart(data);
+      const recentSigs = (data.signalMarkers || []).slice().reverse().slice(0, 5);
 
       openSheet(`
         <div class="sheet-head">
@@ -1886,29 +2121,72 @@ html, body {
           <button type="button" class="close-btn" data-close>×</button>
         </div>
 
-        <div style="display:flex;gap:6px;margin-bottom:10px;">
-          <button type="button" class="filter-btn ${tf === "1d" ? "active" : ""}" id="tfDayBtn" style="flex:1;min-height:38px;">일봉</button>
-          <button type="button" class="filter-btn ${tf === "1wk" ? "active" : ""}" id="tfWeekBtn" style="flex:1;min-height:38px;">주봉</button>
+        <div class="ch-row">
+          <button type="button" class="ch-pill ${tf === "1d" ? "active" : ""}" id="tfDayBtn">일봉</button>
+          <button type="button" class="ch-pill ${tf === "1wk" ? "active" : ""}" id="tfWeekBtn">주봉</button>
+          <button type="button" class="ch-pill ${tf === "1mo" ? "active" : ""}" id="tfMonthBtn">월봉</button>
+        </div>
+
+        <div class="ch-row">
+          <span class="ch-lbl">기간</span>
+          <button type="button" class="ch-pill ${chState.range === 60 ? "active" : ""}" data-chrange="60">60봉</button>
+          <button type="button" class="ch-pill ${chState.range === 120 ? "active" : ""}" data-chrange="120">120봉</button>
+          <button type="button" class="ch-pill ${chState.range === 250 ? "active" : ""}" data-chrange="250">250봉</button>
+          <button type="button" class="ch-pill ${chState.range === 0 ? "active" : ""}" data-chrange="0">전체</button>
+        </div>
+
+        <div class="ch-row">
+          <span class="ch-lbl">표시</span>
+          <button type="button" class="ch-pill ${chState.showMa ? "active" : ""}" data-chtog="showMa">이동평균</button>
+          <button type="button" class="ch-pill ${chState.showBb ? "active" : ""}" data-chtog="showBb">볼린저</button>
+          <button type="button" class="ch-pill ${chState.showSig ? "active" : ""}" data-chtog="showSig">신호</button>
+          <button type="button" class="ch-pill ${chState.showLvl ? "active" : ""}" data-chtog="showLvl">기준선</button>
+          <button type="button" class="ch-pill ${chState.isLog ? "active" : ""}" data-chtog="isLog">로그</button>
         </div>
 
         <div class="chart-panel">
-          <div class="chart-head">
-            <span>${tf === "1wk" ? "주봉 종가 · 이동평균선 (주)" : "일봉 종가 · 이동평균선 (일)"}</span>
-            <span class="ma-legend">
-              <span style="color:var(--ma5)">MA5</span>
-              <span style="color:var(--ma20)">MA20</span>
-              <span style="color:var(--ma60)">MA60</span>
-            </span>
+          <div id="proChartWrap">${pro.svg}</div>
+          <div class="ch-nav">
+            <div class="ch-nav-btns">
+              <button type="button" class="ch-nav-btn" id="chPrevBtn">◀ 과거</button>
+              <button type="button" class="ch-nav-btn" id="chNextBtn">최근 ▶</button>
+              <button type="button" class="ch-nav-btn" id="chZoomIn">+</button>
+              <button type="button" class="ch-nav-btn" id="chZoomOut">−</button>
+            </div>
+            <span class="tm-sub" id="chRangeTxt">${esc(pro.rangeText)}</span>
           </div>
-          ${renderPriceChart(data)}
+          <div class="ma-legend" style="margin-top:6px;flex-wrap:wrap;">
+            <span style="color:#F59E0B">— MA5</span>
+            <span style="color:#22D3EE">— MA20</span>
+            <span style="color:#A855F7">— MA60</span>
+            <span style="color:#CBD5E1">┈ MA100</span>
+            <span style="color:#EF4444">■ 상승</span>
+            <span style="color:#3B82F6">■ 하락</span>
+          </div>
         </div>
+
+        ${recentSigs.length ? `
+        <div class="tm-card">
+          <div class="tm-head">
+            <span class="tm-title">최근 타점 신호</span>
+            <span class="tm-sub">${tfLabel} 기준</span>
+          </div>
+          <div class="sig-hist-list">
+            ${recentSigs.map(s => `
+              <div class="sig-hist-row">
+                <div><span class="sig-tag ${s.kind}">${esc(s.label)}</span> <span class="tm-sub" style="margin-left:6px;">${esc(s.date)}</span></div>
+                <strong style="font-family:var(--font-mono);">${fmtPrice(s.price, data.currency)}</strong>
+              </div>
+            `).join("")}
+          </div>
+        </div>` : ""}
 
         <div class="chart-panel">
           <div class="chart-head">
             <span>RSI (14) — 현재 ${data.latest.rsi != null ? data.latest.rsi.toFixed(1) : "-"}</span>
             <span>${cfg.rsiLow} 이하 매수 / ${cfg.rsiHigh} 이상 매도</span>
           </div>
-          ${renderBandChart(data.rsi, cfg.rsiLow, cfg.rsiHigh, 0, 100, "var(--ma20)")}
+          ${renderBandChart(data.rsi, cfg.rsiLow, cfg.rsiHigh, 0, 100, "#F59E0B")}
         </div>
 
         <div class="chart-panel">
@@ -1916,7 +2194,7 @@ html, body {
             <span>CCI (20) — 현재 ${data.latest.cci != null ? data.latest.cci.toFixed(1) : "-"}</span>
             <span>${cfg.cciLow} 이하 매수 / +${cfg.cciHigh} 이상 매도</span>
           </div>
-          ${renderBandChart(data.cci, cfg.cciLow, cfg.cciHigh, cciMin, cciMax, "var(--ma5)")}
+          ${renderBandChart(data.cci, cfg.cciLow, cfg.cciHigh, cciMin, cciMax, "#22D3EE")}
         </div>
 
         ${(data.mddPct != null || data.drawdownPct != null) ? `
@@ -2043,11 +2321,62 @@ html, body {
         </div>
       `);
 
+      function redrawPro() {
+        const p = renderProChart(data);
+        sheet.querySelector("#proChartWrap").innerHTML = p.svg;
+        sheet.querySelector("#chRangeTxt").textContent = p.rangeText;
+      }
+
       sheet.querySelector("#tfDayBtn").addEventListener("click", () => {
-        if (tf !== "1d") openDetailSheet(symbol, "1d");
+        if (tf !== "1d") { chState.offset = 0; openDetailSheet(symbol, "1d"); }
       });
       sheet.querySelector("#tfWeekBtn").addEventListener("click", () => {
-        if (tf !== "1wk") openDetailSheet(symbol, "1wk");
+        if (tf !== "1wk") { chState.offset = 0; openDetailSheet(symbol, "1wk"); }
+      });
+      sheet.querySelector("#tfMonthBtn").addEventListener("click", () => {
+        if (tf !== "1mo") { chState.offset = 0; openDetailSheet(symbol, "1mo"); }
+      });
+
+      sheet.querySelectorAll("[data-chrange]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          chState.range = Number(btn.dataset.chrange);
+          chState.offset = 0;
+          sheet.querySelectorAll("[data-chrange]").forEach(b => b.classList.toggle("active", b === btn));
+          redrawPro();
+        });
+      });
+
+      sheet.querySelectorAll("[data-chtog]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const k = btn.dataset.chtog;
+          chState[k] = !chState[k];
+          btn.classList.toggle("active", chState[k]);
+          redrawPro();
+        });
+      });
+
+      sheet.querySelector("#chPrevBtn").addEventListener("click", () => {
+        const step = Math.max(10, Math.round((chState.range || data.bars.length) * 0.25));
+        chState.offset += step;
+        redrawPro();
+      });
+      sheet.querySelector("#chNextBtn").addEventListener("click", () => {
+        const step = Math.max(10, Math.round((chState.range || data.bars.length) * 0.25));
+        chState.offset = Math.max(0, chState.offset - step);
+        redrawPro();
+      });
+      sheet.querySelector("#chZoomIn").addEventListener("click", () => {
+        const cur = chState.range === 0 ? data.bars.length : chState.range;
+        chState.range = Math.max(25, Math.round(cur * 0.72));
+        sheet.querySelectorAll("[data-chrange]").forEach(b => b.classList.toggle("active", Number(b.dataset.chrange) === chState.range));
+        redrawPro();
+      });
+      sheet.querySelector("#chZoomOut").addEventListener("click", () => {
+        const cur = chState.range === 0 ? data.bars.length : chState.range;
+        const next = Math.min(data.bars.length, Math.round(cur * 1.4));
+        chState.range = next >= data.bars.length ? 0 : next;
+        sheet.querySelectorAll("[data-chrange]").forEach(b => b.classList.toggle("active", Number(b.dataset.chrange) === chState.range));
+        redrawPro();
       });
 
       sheet.querySelector("#saveAlertBtn").addEventListener("click", () => {

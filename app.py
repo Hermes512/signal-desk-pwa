@@ -282,7 +282,8 @@ def resample_weekly(bars):
 def fetch_naver_chart(symbol, interval="1d", force=False):
     now = int(time.time())
     is_weekly = interval == "1wk"
-    cache_key = f"nc|{symbol}|{interval}"
+    is_monthly = interval == "1mo"
+    cache_key = f"nc2|{symbol}|{interval}"
     stale = None
     try:
         with get_db() as conn:
@@ -298,7 +299,8 @@ def fetch_naver_chart(symbol, interval="1d", force=False):
         pass
 
     end_dt = datetime.now(timezone.utc) + timedelta(days=1)
-    start_dt = end_dt - timedelta(days=900 if is_weekly else 260)
+    lookback = 1800 if is_monthly else (1100 if is_weekly else 420)
+    start_dt = end_dt - timedelta(days=lookback)
     s_str = start_dt.strftime("%Y%m%d0000")
     e_str = end_dt.strftime("%Y%m%d0000")
 
@@ -368,6 +370,10 @@ def fetch_naver_chart(symbol, interval="1d", force=False):
         bars = resample_weekly(bars)
         if len(bars) < 2:
             return stale
+    elif is_monthly:
+        bars = resample_monthly(bars)
+        if len(bars) < 2:
+            return stale
 
     c_list = [b["close"] for b in bars]
     h_list = [b["high"] for b in bars]
@@ -375,11 +381,13 @@ def fetch_naver_chart(symbol, interval="1d", force=False):
     ma5 = calc_sma(c_list, 5)
     ma20 = calc_sma(c_list, 20)
     ma60 = calc_sma(c_list, 60)
+    ma100 = calc_sma(c_list, 100)
+    bb_upper, bb_mid, bb_lower = calc_bollinger_bands(c_list, 20, 2.0)
     rsi = calc_rsi(c_list, 14)
     cci = calc_cci(h_list, l_list, c_list, 20)
 
     weekly_rsi = None
-    if not is_weekly:
+    if not is_weekly and not is_monthly:
         w_bars = resample_weekly(bars)
         w_closes = [b["close"] for b in w_bars]
         if len(w_closes) > 15:
@@ -406,8 +414,13 @@ def fetch_naver_chart(symbol, interval="1d", force=False):
     chg = price - prev_close
     chg_pct = (chg / prev_close * 100.0) if prev_close else 0.0
 
-    keep = min(90, len(bars))
+    keep = min(260 if not (is_weekly or is_monthly) else 120, len(bars))
     start = len(bars) - keep
+    bars_kept = bars[start:]
+    bb_up_kept = bb_upper[start:]
+    bb_lo_kept = bb_lower[start:]
+    rsi_kept = rsi[start:]
+    markers = compute_signal_markers(bars_kept, rsi_kept, bb_lo_kept, bb_up_kept)
 
     payload = {
         "symbol": symbol,
@@ -421,11 +434,15 @@ def fetch_naver_chart(symbol, interval="1d", force=False):
         "interval": interval,
         "asOfDate": bars[-1]["date"],
         "source": "NAVER",
-        "bars": bars[start:],
+        "bars": bars_kept,
         "ma5": ma5[start:],
         "ma20": ma20[start:],
         "ma60": ma60[start:],
-        "rsi": rsi[start:],
+        "ma100": ma100[start:],
+        "bbUpper": bb_up_kept,
+        "bbLower": bb_lo_kept,
+        "signalMarkers": markers,
+        "rsi": rsi_kept,
         "cci": cci[start:],
         "weeklyRsi": weekly_rsi,
         "spark": spark,
@@ -437,6 +454,7 @@ def fetch_naver_chart(symbol, interval="1d", force=False):
             "ma5": ma5[-1],
             "ma20": ma20[-1],
             "ma60": ma60[-1],
+            "ma100": ma100[-1],
             "rsi": rsi[-1],
             "cci": cci[-1],
         },
@@ -692,6 +710,60 @@ def fetch_naver_realtime(symbol):
         except Exception:
             pass
     return result
+
+
+def resample_monthly(bars):
+    buckets = {}
+    order = []
+    for b in bars:
+        key = b["date"][:7]
+        if key not in buckets:
+            buckets[key] = dict(b)
+            order.append(key)
+        else:
+            cur = buckets[key]
+            cur["date"] = b["date"]
+            cur["high"] = max(cur["high"], b["high"])
+            cur["low"] = min(cur["low"], b["low"])
+            cur["close"] = b["close"]
+            cur["volume"] += b.get("volume", 0)
+    return [buckets[k] for k in order]
+
+
+def calc_bollinger_bands(closes, period=20, k=2.0):
+    upper = [None] * len(closes)
+    mid = [None] * len(closes)
+    lower = [None] * len(closes)
+    if len(closes) < period:
+        return upper, mid, lower
+    for i in range(period - 1, len(closes)):
+        w = closes[i - period + 1 : i + 1]
+        m = sum(w) / period
+        sd = (sum((x - m) ** 2 for x in w) / period) ** 0.5
+        mid[i] = round(m, 4)
+        upper[i] = round(m + k * sd, 4)
+        lower[i] = round(m - k * sd, 4)
+    return upper, mid, lower
+
+
+def compute_signal_markers(bars, rsi_list, bb_lower, bb_upper):
+    markers = []
+    last_buy = -999
+    last_sell = -999
+    for i, b in enumerate(bars):
+        r = rsi_list[i] if i < len(rsi_list) else None
+        lo = bb_lower[i] if i < len(bb_lower) else None
+        hi = bb_upper[i] if i < len(bb_upper) else None
+        c = b["close"]
+        if r is not None and (r <= 32 or (lo is not None and c <= lo and r <= 38)):
+            if i - last_buy >= 7:
+                markers.append({"idx": i, "date": b["date"], "price": round(c, 2), "kind": "buy", "label": "매수(패닉)"})
+                last_buy = i
+        elif r is not None and (r >= 68 or (hi is not None and c >= hi and r >= 62)):
+            if i - last_sell >= 7:
+                markers.append({"idx": i, "date": b["date"], "price": round(c, 2), "kind": "sell", "label": "매도(과열)"})
+                last_sell = i
+    return markers
 
 
 def calc_bollinger_pct_b(closes, period=20, k=2.0):
@@ -1527,7 +1599,8 @@ def api_quote():
     sym = (request.args.get("symbol") or "").strip().upper()
     if not sym:
         return jsonify(error="symbol required"), 400
-    interval = "1wk" if request.args.get("interval") == "1wk" else "1d"
+    raw_iv = request.args.get("interval")
+    interval = raw_iv if raw_iv in ("1d", "1wk", "1mo") else "1d"
     force = request.args.get("force") == "1"
     try:
         sent = fetch_sentiment(False)
