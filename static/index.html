@@ -1314,6 +1314,46 @@ html, body {
 }
 .ch-s-item:last-child { border-bottom: none; }
 .ch-s-item:hover, .ch-s-item:active { background: var(--surface-2); }
+
+/* ── Touch Drag Reorder ── */
+.sort-toggle {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.sort-toggle.active {
+  background: var(--buy);
+  color: #062116;
+  border-color: var(--buy);
+}
+#stockList.sort-mode .stock-card {
+  border-style: dashed;
+  border-color: rgba(148,163,184,0.45);
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  position: relative;
+}
+.drag-badge {
+  display: none;
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink-muted);
+  letter-spacing: -1px;
+  pointer-events: none;
+}
+#stockList.sort-mode .drag-badge { display: inline-block; }
+.stock-card.dragging, .sym-chip.dragging {
+  opacity: 0.45;
+  transform: scale(0.97);
+}
+.stock-card.drag-over, .sym-chip.drag-over {
+  outline: 2px solid var(--buy);
+  outline-offset: 2px;
+}
+.sym-chip { user-select: none; -webkit-user-select: none; }
 </style>
 <meta name="theme-color" content="#0D1117">
 <meta name="mobile-web-app-capable" content="yes">
@@ -1375,6 +1415,7 @@ html, body {
       <button type="button" class="filter-btn" data-filter="KR">한국장</button>
       <button type="button" class="filter-btn" data-filter="buy">매수 참고</button>
       <button type="button" class="filter-btn" data-filter="sell">매도 참고</button>
+      <button type="button" class="filter-btn sort-toggle" id="sortToggleBtn">⇅ 정렬</button>
     </nav>
 
     <main class="list" id="stockList">
@@ -1466,6 +1507,44 @@ html, body {
     document.getElementById("themeBtn").textContent = t === "light" ? "다크" : "라이트";
   }
 
+  function getSavedOrder() {
+    try {
+      const raw = sGet("cfg:sym_order");
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.map(s => String(s).toUpperCase()) : [];
+    } catch (e) { return []; }
+  }
+
+  function saveOrder(syms) {
+    const clean = [];
+    syms.forEach(s => { const u = String(s).toUpperCase(); if (u && !clean.includes(u)) clean.push(u); });
+    sSet("cfg:sym_order", JSON.stringify(clean));
+  }
+
+  function moveSymbolOrder(fromSym, toSym) {
+    if (!fromSym || !toSym || fromSym === toSym) return false;
+    const defs = getWatchlistDefs();
+    const order = defs.map(d => d.symbol);
+    const fi = order.indexOf(fromSym);
+    const ti = order.indexOf(toSym);
+    if (fi < 0 || ti < 0) return false;
+    order.splice(fi, 1);
+    order.splice(ti, 0, fromSym);
+    saveOrder(order);
+    return true;
+  }
+
+  function applyOrderList(list) {
+    const ord = getSavedOrder();
+    if (!ord.length) return list;
+    const rank = new Map(ord.map((s, i) => [s, i]));
+    return list.slice().sort((a, b) => {
+      const ra = rank.has(a.symbol) ? rank.get(a.symbol) : 9999;
+      const rb = rank.has(b.symbol) ? rank.get(b.symbol) : 9999;
+      return ra - rb;
+    });
+  }
+
   function getWatchlistDefs() {
     const map = new Map();
     DEFAULTS.forEach(d => map.set(d.symbol, d));
@@ -1478,7 +1557,7 @@ html, body {
         else if (obj) map.set(sym, { symbol: sym, name: obj.name || sym, market: obj.market || (sym.endsWith(".KS") || sym.endsWith(".KQ") ? "KR" : "US") });
       } catch (e) {}
     }
-    return Array.from(map.values());
+    return applyOrderList(Array.from(map.values()));
   }
 
   // Re-evaluate signal client-side using user's custom RSI/CCI thresholds
@@ -1616,7 +1695,7 @@ html, body {
     const defs = getWatchlistDefs();
     const nameMap = new Map(defs.map(d => [d.symbol, d.name]));
 
-    const enriched = items.map(it => reevalItem({ ...it, name: nameMap.get(it.symbol) || it.name || it.symbol }));
+    const enriched = applyOrderList(items.map(it => reevalItem({ ...it, name: nameMap.get(it.symbol) || it.name || it.symbol })));
 
     const hits = collectTriggeredAlerts(enriched);
     const banner = document.getElementById("alertBanner");
@@ -1770,8 +1849,51 @@ html, body {
       `;
     }).join("");
 
+    wrap.classList.toggle("sort-mode", sortMode);
     wrap.querySelectorAll("[data-sym]").forEach(el => {
-      el.addEventListener("click", () => openDetailSheet(el.dataset.sym));
+      if (!el.querySelector(".drag-badge")) {
+        const b = document.createElement("span");
+        b.className = "drag-badge";
+        b.textContent = "⋮⋮";
+        el.appendChild(b);
+      }
+      el.addEventListener("click", () => {
+        if (sortMode) return;
+        openDetailSheet(el.dataset.sym);
+      });
+      if (sortMode) {
+        let dragSym = null;
+        let lastOver = null;
+        el.addEventListener("pointerdown", e => {
+          dragSym = el.dataset.sym;
+          el.classList.add("dragging");
+          try { el.setPointerCapture(e.pointerId); } catch (_) {}
+          const onMove = ev => {
+            const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+            const target = hit && hit.closest("#stockList [data-sym]");
+            if (lastOver && lastOver !== target) lastOver.classList.remove("drag-over");
+            if (target && target !== el) { target.classList.add("drag-over"); lastOver = target; }
+            else lastOver = null;
+          };
+          const onUp = () => {
+            el.classList.remove("dragging");
+            if (lastOver) {
+              const toSym = lastOver.dataset.sym;
+              lastOver.classList.remove("drag-over");
+              if (moveSymbolOrder(dragSym, toSym)) {
+                renderList();
+                syncAllChips();
+              }
+            }
+            el.removeEventListener("pointermove", onMove);
+            el.removeEventListener("pointerup", onUp);
+            el.removeEventListener("pointercancel", onUp);
+          };
+          el.addEventListener("pointermove", onMove);
+          el.addEventListener("pointerup", onUp);
+          el.addEventListener("pointercancel", onUp);
+        });
+      }
     });
     renderSentiment();
   }
@@ -2950,6 +3072,17 @@ html, body {
   let tabTf = "1d";
   const tabQuoteCache = {};
 
+  let sortMode = false;
+  const sortToggleBtn = document.getElementById("sortToggleBtn");
+  if (sortToggleBtn) {
+    sortToggleBtn.addEventListener("click", () => {
+      sortMode = !sortMode;
+      sortToggleBtn.classList.toggle("active", sortMode);
+      sortToggleBtn.textContent = sortMode ? "✓ 완료" : "⇅ 정렬";
+      renderList();
+    });
+  }
+
   function renderTickerChips(containerId) {
     const el = document.getElementById(containerId);
     if (!el) return;
@@ -2957,7 +3090,50 @@ html, body {
     if (!defs.find(d => d.symbol === tabSymbol) && defs.length && !tabSymbol) tabSymbol = defs[0].symbol;
     el.innerHTML = defs.map(d => `<button type="button" class="sym-chip ${d.symbol === tabSymbol ? "active" : ""}" data-tchip="${esc(d.symbol)}">${esc(d.name)}</button>`).join("");
     el.querySelectorAll("[data-tchip]").forEach(btn => {
+      let holdTimer = null;
+      let dragging = false;
+      let lastOver = null;
+      btn.addEventListener("pointerdown", e => {
+        const fromSym = btn.dataset.tchip;
+        const startX = e.clientX, startY = e.clientY;
+        holdTimer = setTimeout(() => {
+          dragging = true;
+          btn.classList.add("dragging");
+          try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+        }, 220);
+        const onMove = ev => {
+          if (!dragging) {
+            if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 10) clearTimeout(holdTimer);
+            return;
+          }
+          const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+          const target = hit && hit.closest(`#${containerId} [data-tchip]`);
+          if (lastOver && lastOver !== target) lastOver.classList.remove("drag-over");
+          if (target && target !== btn) { target.classList.add("drag-over"); lastOver = target; }
+          else lastOver = null;
+        };
+        const onUp = () => {
+          clearTimeout(holdTimer);
+          btn.classList.remove("dragging");
+          if (dragging && lastOver) {
+            const toSym = lastOver.dataset.tchip;
+            lastOver.classList.remove("drag-over");
+            if (moveSymbolOrder(fromSym, toSym)) {
+              syncAllChips();
+              renderList();
+            }
+          }
+          setTimeout(() => { dragging = false; }, 0);
+          btn.removeEventListener("pointermove", onMove);
+          btn.removeEventListener("pointerup", onUp);
+          btn.removeEventListener("pointercancel", onUp);
+        };
+        btn.addEventListener("pointermove", onMove);
+        btn.addEventListener("pointerup", onUp);
+        btn.addEventListener("pointercancel", onUp);
+      });
       btn.addEventListener("click", () => {
+        if (dragging) return;
         tabSymbol = btn.dataset.tchip;
         syncAllChips();
         if (activeMainTab === "chart") loadTabQuote(tabSymbol, tabTf, "chart");
