@@ -1545,8 +1545,57 @@ html, body {
   let items = (window.initialData && window.initialData.watchlist) || [];
   let activeFilter = "all";
 
+  let _syncTimer = null;
+  let _syncMuted = false;
+  function collectSyncValues() {
+    const out = {};
+    for (const k of sKeys()) {
+      if (k === "theme" || k.startsWith("sym:") || k.startsWith("cfg:") || k.startsWith("alert:")) {
+        out[k] = sGet(k);
+      }
+    }
+    return out;
+  }
+  function scheduleSyncPush() {
+    if (_syncMuted) return;
+    clearTimeout(_syncTimer);
+    _syncTimer = setTimeout(() => {
+      fetch("api/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ values: collectSyncValues() })
+      }).catch(() => {});
+    }, 450);
+  }
+  async function pullSyncState() {
+    try {
+      const r = await fetch("api/sync");
+      const d = await r.json();
+      if (!d || !d.ok || !d.values || !Object.keys(d.values).length) {
+        // First time: push web app's current state to server
+        scheduleSyncPush();
+        return false;
+      }
+      _syncMuted = true;
+      Object.entries(d.values).forEach(([k, v]) => {
+        if (v !== null && v !== undefined) {
+          try { localStorage.setItem(k, String(v)); } catch (e) {}
+        }
+      });
+      _syncMuted = false;
+      applyTheme(getTheme());
+      syncAllChips();
+      updateStatusLine();
+      renderList();
+      refreshWatchlist(false);
+      return true;
+    } catch (e) { _syncMuted = false; return false; }
+  }
   function sGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-  function sSet(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} }
+  function sSet(k, v) {
+    try { localStorage.setItem(k, String(v)); } catch (e) {}
+    if (k === "theme" || k.startsWith("sym:") || k.startsWith("cfg:") || k.startsWith("alert:")) scheduleSyncPush();
+  }
   function sKeys() { try { return Object.keys(localStorage); } catch (e) { return []; } }
   function esc(s) {
     return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c]);
@@ -3751,6 +3800,7 @@ html, body {
   if (sentiment) renderSentiment();
   else refreshSentiment(false);
   loadFg6(fg6Asset);
+  pullSyncState();
 
   if (items && items.length) {
     renderList();

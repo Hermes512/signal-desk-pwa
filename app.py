@@ -1951,6 +1951,35 @@ def _ensure_push_tables():
         conn.execute(
             "CREATE TABLE IF NOT EXISTS push_sent (dedup_key TEXT PRIMARY KEY, sent_at INTEGER)"
         )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS sync_state (k TEXT PRIMARY KEY, v TEXT, updated_at INTEGER)"
+        )
+
+
+@app.route("/api/sync", methods=["GET", "POST"])
+def api_sync():
+    _ensure_push_tables()
+    if request.method == "POST":
+        body = request.get_json(silent=True) or {}
+        vals = body.get("values")
+        if not isinstance(vals, dict):
+            return jsonify(ok=False, error="invalid values"), 400
+        now = int(time.time())
+        with get_db() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO sync_state (k, v, updated_at) VALUES ('main', ?, ?)",
+                (json.dumps(vals, ensure_ascii=False), now),
+            )
+        return jsonify(ok=True, updatedAt=now, count=len(vals))
+    with get_db() as conn:
+        row = conn.execute("SELECT v, updated_at FROM sync_state WHERE k='main'").fetchone()
+    if not row:
+        return jsonify(ok=True, values={}, updatedAt=0)
+    try:
+        vals = json.loads(row[0] or "{}")
+    except Exception:
+        vals = {}
+    return jsonify(ok=True, values=vals, updatedAt=row[1] or 0)
 
 
 def _b64u(raw: bytes) -> str:
