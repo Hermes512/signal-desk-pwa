@@ -1420,14 +1420,225 @@ def _build_macro_frame(vix, us10y, indices=None, qqq_below_100=None):
     }
 
 
+def fetch_btc_sentiment(force=False):
+    now = int(time.time())
+    ck = "__SENT:BTC"
+    stale = None
+    try:
+        with get_db() as conn:
+            row = conn.execute(
+                "SELECT fetched_at, payload FROM quote_cache WHERE symbol = ? AND range_key = ?",
+                (ck, "sent"),
+            ).fetchone()
+        if row:
+            stale = json.loads(row[1])
+            if not force and (now - row[0]) < SENT_TTL_SEC:
+                return stale
+    except Exception:
+        pass
+
+    usd_p = None
+    krw_p = None
+    try:
+        r = requests.get("https://api.coinbase.com/v2/prices/BTC-USD/spot", headers=HEADERS, timeout=5)
+        if r.status_code == 200:
+            usd_p = float((r.json().get("data") or {}).get("amount"))
+    except Exception:
+        pass
+    try:
+        r = requests.get("https://api.upbit.com/v1/ticker?markets=KRW-BTC", headers=HEADERS, timeout=5)
+        if r.status_code == 200:
+            arr = r.json()
+            if isinstance(arr, list) and arr:
+                krw_p = float(arr[0].get("trade_price"))
+    except Exception:
+        pass
+
+    if usd_p or krw_p:
+        fx = round(krw_p / usd_p, 1) if (usd_p and krw_p) else None
+        if usd_p is None and krw_p:
+            usd_p = round(krw_p / 1350.0, 2)
+        level = "위험선호 양호" if usd_p >= 45000 else ("중립 구간" if usd_p >= 30000 else "위험회피 주의")
+        item = {
+            "usd": round(usd_p, 0),
+            "krw": round(krw_p, 0) if krw_p else None,
+            "fx": fx,
+            "level": level,
+        }
+        try:
+            with get_db() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO quote_cache (symbol, range_key, fetched_at, payload) VALUES (?, ?, ?, ?)",
+                    (ck, "sent", now, json.dumps(item)),
+                )
+        except Exception:
+            pass
+        return item
+    return stale
+
+
+def _fg_grade(sc):
+    if sc <= 24: return "극단적 공포"
+    if sc <= 44: return "공포"
+    if sc <= 55: return "중립"
+    if sc <= 74: return "탐욕"
+    return "극단적 탐욕"
+
+
+def _clamp100(x):
+    return max(0.0, min(100.0, float(x)))
+
+
+def _score_6axis_at(closes, idx):
+    if idx < 20:
+        return 50, {}
+    c = closes[idx]
+    # 1. Momentum (20d return)
+    ret20 = (c / closes[idx - 20] - 1.0) * 100.0
+    m_sc = _clamp100(50.0 + ret20 * 4.5)
+    # 2. Downside volatility (20d stdev inverted)
+    rets = [(closes[k] / closes[k - 1] - 1.0) * 100.0 for k in range(idx - 19, idx + 1)]
+    neg = [x for x in rets if x < 0]
+    dvol = (sum(x * x for x in neg) / max(1, len(rets))) ** 0.5
+    v_sc = _clamp100(100.0 - dvol * 42.0)
+    # 3. RSI 14
+    r_sub = calc_rsi(closes[: idx + 1], 14)
+    r_sc = _clamp100(r_sub[-1] if r_sub and r_sub[-1] is not None else 50.0)
+    # 4. Position vs period high
+    w_hi = max(closes[max(0, idx - 251) : idx + 1])
+    w_lo = min(closes[max(0, idx - 251) : idx + 1])
+    h_sc = _clamp100((c - w_lo) / ((w_hi - w_lo) or 1.0) * 100.0)
+    # 5. Short trend (vs MA20)
+    ma20 = sum(closes[idx - 19 : idx + 1]) / 20.0
+    st_sc = _clamp100(50.0 + (c / ma20 - 1.0) * 100.0 * 6.5)
+    # 6. Long trend (vs MA120 or available)
+    ln = min(120, idx + 1)
+    ma_l = sum(closes[idx - ln + 1 : idx + 1]) / ln
+    lt_sc = _clamp100(50.0 + (c / ma_l - 1.0) * 100.0 * 3.0)
+    total = int(round((m_sc + v_sc + r_sc + h_sc + st_sc + lt_sc) / 6.0))
+    return total, {
+        "m": int(round(m_sc)),
+        "v": int(round(v_sc)),
+        "r": int(round(r_sc)),
+        "h": int(round(h_sc)),
+        "st": int(round(st_sc)),
+        "lt": int(round(lt_sc)),
+    }
+
+
+FG_ASSET_META = {
+    "KOSPI": {"label": "코스피", "kind": "kr_idx", "code": "KOSPI"},
+    "KOSDAQ": {"label": "코스닥", "kind": "kr_idx", "code": "KOSDAQ"},
+    "BTC": {"label": "암호화폐", "kind": "btc", "code": "KRW-BTC"},
+    "NDX": {"label": "나스닥", "kind": "us_idx", "code": ".IXIC"},
+    "DJI": {"label": "다우존스", "kind": "us_idx", "code": ".DJI"},
+}
+
+
+def compute_asset_fear_greed(asset="NDX", force=False):
+    key = asset.upper() if asset.upper() in FG_ASSET_META else "NDX"
+    meta = FG_ASSET_META[key]
+    now = int(time.time())
+    ck = f"__FG6:{key}"
+    stale = None
+    try:
+        with get_db() as conn:
+            row = conn.execute(
+                "SELECT fetched_at, payload FROM quote_cache WHERE symbol = ? AND range_key = ?",
+                (ck, "fg6"),
+            ).fetchone()
+        if row:
+            stale = json.loads(row[1])
+            if not force and (now - row[0]) < SENT_TTL_SEC:
+                return stale
+    except Exception:
+        pass
+
+    closes = []
+    as_of = ""
+    try:
+        if meta["kind"] == "btc":
+            r = requests.get(f"https://api.upbit.com/v1/candles/days?market={meta['code']}&count=200", headers=HEADERS, timeout=6)
+            if r.status_code == 200:
+                rows = list(reversed(r.json()))
+                closes = [float(x["trade_price"]) for x in rows if x.get("trade_price") is not None]
+                if rows:
+                    as_of = str(rows[-1].get("candle_date_time_kst") or "")[:10]
+        else:
+            end_dt = datetime.now(timezone.utc) + timedelta(days=1)
+            start_dt = end_dt - timedelta(days=390)
+            s_str = start_dt.strftime("%Y%m%d0000")
+            e_str = end_dt.strftime("%Y%m%d0000")
+            base = "domestic" if meta["kind"] == "kr_idx" else "foreign"
+            r = requests.get(f"https://api.stock.naver.com/chart/{base}/index/{meta['code']}/day?startDateTime={s_str}&endDateTime={e_str}", headers=HEADERS, timeout=6)
+            if r.status_code == 200 and isinstance(r.json(), list):
+                rows = [x for x in r.json() if x.get("closePrice") is not None]
+                closes = [float(x["closePrice"]) for x in rows]
+                if rows:
+                    d = str(rows[-1].get("localDate") or "")
+                    as_of = f"{d[:4]}-{d[4:6]}-{d[6:8]}" if len(d) == 8 else d
+    except Exception:
+        return stale
+
+    if len(closes) < 35:
+        return stale
+
+    last_i = len(closes) - 1
+    score, axes = _score_6axis_at(closes, last_i)
+    prev_d, _ = _score_6axis_at(closes, max(20, last_i - 1))
+    prev_w, _ = _score_6axis_at(closes, max(20, last_i - 5))
+    prev_m, _ = _score_6axis_at(closes, max(20, last_i - 21))
+    prev_y, _ = _score_6axis_at(closes, max(20, last_i - min(250, last_i - 20)))
+
+    hist30 = []
+    for k in range(max(20, last_i - 29), last_i + 1):
+        sc, _ = _score_6axis_at(closes, k)
+        hist30.append(sc)
+
+    out = {
+        "asset": key,
+        "label": meta["label"],
+        "asOfDate": as_of,
+        "score": score,
+        "ratingKo": _fg_grade(score),
+        "prevDay": prev_d,
+        "prevWeek": prev_w,
+        "prevMonth": prev_m,
+        "prevYear": prev_y,
+        "axes": [
+            {"name": "지수 모멘텀", "score": axes["m"]},
+            {"name": "하락 변동성", "score": axes["v"]},
+            {"name": "RSI", "score": axes["r"]},
+            {"name": "52주 고점", "score": axes["h"]},
+            {"name": "단기 추세", "score": axes["st"]},
+            {"name": "장기 추세", "score": axes["lt"]},
+        ],
+        "hist30": hist30,
+        "min30": min(hist30) if hist30 else score,
+        "avg30": round(sum(hist30) / len(hist30), 1) if hist30 else score,
+        "max30": max(hist30) if hist30 else score,
+    }
+    try:
+        with get_db() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO quote_cache (symbol, range_key, fetched_at, payload) VALUES (?, ?, ?, ?)",
+                (ck, "fg6", now, json.dumps(out)),
+            )
+    except Exception:
+        pass
+    return out
+
+
 def fetch_sentiment(force=False, indices=None, qqq_below_100=None):
-    with ThreadPoolExecutor(max_workers=3) as ex:
+    with ThreadPoolExecutor(max_workers=4) as ex:
         vf = ex.submit(fetch_vix_sentiment, force)
         ff = ex.submit(fetch_cnn_fear_greed, force)
         yf = ex.submit(fetch_us10y_sentiment, force)
+        bf = ex.submit(fetch_btc_sentiment, force)
         vix = vf.result()
         fg = ff.result()
         us10y = yf.result()
+        btc = bf.result()
     if indices is None:
         try:
             indices = fetch_indices(False)
@@ -1438,9 +1649,20 @@ def fetch_sentiment(force=False, indices=None, qqq_below_100=None):
         "vix": vix,
         "fearGreed": fg,
         "us10y": us10y,
+        "btc": btc,
         "macro": macro,
         "updatedAt": datetime.now(timezone(timedelta(hours=9))).strftime("%m/%d %H:%M KST"),
     }
+
+
+@app.get("/api/fear-greed")
+def api_fear_greed():
+    asset = (request.args.get("asset") or "NDX").strip().upper()
+    force = request.args.get("force") == "1"
+    res = compute_asset_fear_greed(asset, force=force)
+    if not res:
+        return jsonify(error="unavailable"), 502
+    return jsonify(res)
 
 
 def _format_earnings(date_str, is_est=True):

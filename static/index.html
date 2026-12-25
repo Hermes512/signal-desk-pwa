@@ -1148,6 +1148,55 @@ html, body {
 }
 .sig-tag.buy { color: var(--buy); background: var(--buy-bg); }
 .sig-tag.sell { color: #60A5FA; background: rgba(59, 130, 246, 0.16); }
+
+/* ── Macro 2x2 + Segmented Progress Bars ── */
+.m2x2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.m2-cell {
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  padding: 10px 11px;
+}
+.m2-lbl { font-size: 10.5px; font-weight: 700; color: var(--ink-muted); }
+.m2-val { font-family: var(--font-mono); font-size: 16px; font-weight: 800; margin-top: 3px; color: var(--ink); }
+.m2-sub { font-size: 10px; color: var(--ink-muted); margin-top: 2px; line-height: 1.3; }
+.seg-wrap { margin-top: 9px; }
+.seg-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 11.5px; font-weight: 800; margin-bottom: 4px; }
+.seg-bar { display: grid; gap: 4px; }
+.seg-bar.c4 { grid-template-columns: repeat(4, 1fr); }
+.seg-bar.c3 { grid-template-columns: repeat(3, 1fr); }
+.seg-tick { height: 6px; border-radius: 999px; background: var(--surface-2); }
+.seg-tick.on-red { background: #F87171; }
+.seg-tick.on-grn { background: #34D399; }
+
+/* ── 6-Axis Fear & Greed Card ── */
+.fg6-tabs { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
+.fg6-top { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+.fg6-score { font-family: var(--font-mono); font-size: 26px; font-weight: 800; line-height: 1; }
+.fg6-grade { font-size: 12.5px; font-weight: 700; color: var(--ink-muted); margin-top: 3px; }
+.fg6-hist4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; }
+.fg6-hcell { background: var(--bg); border: 1px solid var(--border-soft); border-radius: 9px; padding: 7px 6px; text-align: center; }
+.fg6-axis { margin-bottom: 7px; }
+.fg6-axis-head { display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; margin-bottom: 3px; }
+.fg6-axis-track { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; }
+.fg6-axis-fill { height: 100%; border-radius: 999px; }
+.fg6-bars { display: grid; grid-template-columns: repeat(30, 1fr); align-items: end; gap: 2px; height: 40px; margin-top: 10px; }
+.fg6-b { border-radius: 2px 2px 0 0; min-height: 4px; }
+.fg6-cnn { display: flex; justify-content: space-between; align-items: center; background: var(--bg); border: 1px solid var(--border-soft); border-radius: 9px; padding: 8px 11px; margin-top: 8px; font-size: 11.5px; }
+
+/* ── Donut Ring + Style Cards ── */
+.donut-row { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.sc-check { background: var(--bg); border: 1px solid var(--border-soft); border-radius: 9px; padding: 8px 10px; margin-top: 6px; font-size: 11.5px; }
+.sc-check-lbl { font-weight: 800; color: var(--ink); }
+.sc-check-sub { font-size: 11px; color: var(--ink-muted); margin-top: 2px; }
+.st-box { background: var(--bg); border: 1px solid var(--border-soft); border-radius: 9px; padding: 8px 10px; margin-top: 6px; }
+.st-k { font-size: 10.5px; font-weight: 700; color: var(--ink-muted); }
+.st-v { font-size: 12px; font-weight: 700; color: var(--ink); margin-top: 2px; }
 </style>
 <meta name="theme-color" content="#0D1117">
 <meta name="mobile-web-app-capable" content="yes">
@@ -1181,6 +1230,13 @@ html, body {
   <section class="sent-card" id="sentCard" aria-label="시장 온도계">
     <div class="sent-head">
       <span class="sent-title">시장 온도계</span>
+      <span class="sent-time">불러오는 중…</span>
+    </div>
+  </section>
+
+  <section class="sent-card" id="fg6Card" aria-label="공포탐욕 지수">
+    <div class="sent-head">
+      <span class="sent-title">공포탐욕 지수</span>
       <span class="sent-time">불러오는 중…</span>
     </div>
   </section>
@@ -1683,28 +1739,51 @@ html, body {
     const diagMain = `${parts.join(" · ")} — 시장은 ${tempDesc}.`;
 
     const macro = sentiment.macro;
+    const btc = sentiment.btc;
+    const dxyVal = macro && macro.dxy != null ? Number(macro.dxy) : null;
     let macroHtml = "";
     if (macro) {
       const mCls = macro.escapeCount >= 3 ? "bad" : (macro.escapeCount === 2 ? "warn" : "good");
-      const escCls = macro.escapeCount >= 3 ? "bad" : (macro.escapeCount >= 2 ? "warn" : "good");
-      const recCls = macro.recoverCount >= 2 ? "good" : "warn";
+      const escSegs = [0, 1, 2, 3].map(i => `<span class="seg-tick ${i < macro.escapeCount ? "on-red" : ""}"></span>`).join("");
+      const recSegs = [0, 1, 2].map(i => `<span class="seg-tick ${i < macro.recoverCount ? "on-grn" : ""}"></span>`).join("");
       macroHtml = `
         <div class="macro-box">
           <div class="macro-head">
-            <span class="macro-title">매크로 방어 프레임</span>
+            <span class="macro-title">시장 환경 · 거시 방어 프레임</span>
             <span class="sent-pill ${mCls}">${esc(macro.regime)}</span>
           </div>
-          <div class="macro-grid">
-            <div class="macro-stat">
-              <div class="macro-stat-lbl">탈출 단계 경고</div>
-              <div class="macro-stat-val ${escCls}">${macro.escapeCount}/${macro.escapeTotal} ${macro.escapeCount >= 3 ? "경고" : (macro.escapeCount >= 2 ? "주의" : "안정")}</div>
+          <div class="m2x2">
+            <div class="m2-cell">
+              <div class="m2-lbl">VIX · ${vix ? esc(vix.level) : "-"}</div>
+              <div class="m2-val">${vix ? Number(vix.price).toFixed(2) : "-"}</div>
+              <div class="m2-sub">${vix ? (vix.price < 18 ? "18 미만 — 변동성 낮음" : (vix.price < 30 ? "주의 구간" : "공포 구간")) : ""}</div>
             </div>
-            <div class="macro-stat">
-              <div class="macro-stat-lbl">회복 단계</div>
-              <div class="macro-stat-val ${recCls}">${macro.recoverCount}/${macro.recoverTotal} ${macro.recoverCount >= 3 ? "회복" : "미회복"}</div>
+            <div class="m2-cell">
+              <div class="m2-lbl">달러인덱스(DXY)</div>
+              <div class="m2-val">${dxyVal != null ? dxyVal.toFixed(2) : "-"}</div>
+              <div class="m2-sub">${dxyVal != null ? (dxyVal >= 106 ? "106 이상 — 강달러 압박" : "106 미만 — 안정") : ""}</div>
+            </div>
+            <div class="m2-cell">
+              <div class="m2-lbl">미 10년물 · ${sentiment.us10y ? esc(sentiment.us10y.level) : "-"}</div>
+              <div class="m2-val">${sentiment.us10y ? Number(sentiment.us10y.price).toFixed(3) + "%" : "-"}</div>
+              <div class="m2-sub">${sentiment.us10y ? (sentiment.us10y.price >= 4.5 ? "4.5% 이상 — 할인율 부담" : "4.5% 미만 — 양호") : ""}</div>
+            </div>
+            <div class="m2-cell">
+              <div class="m2-lbl">비트코인 · ${btc ? esc(btc.level) : "-"}</div>
+              <div class="m2-val">${btc ? "$" + Number(btc.usd).toLocaleString("en-US", { maximumFractionDigits: 0 }) : "-"}</div>
+              <div class="m2-sub">${btc && btc.krw ? "원화 약 ₩" + Math.round(btc.krw).toLocaleString("ko-KR") + (btc.fx ? " · 환율 " + btc.fx : "") : ""}</div>
             </div>
           </div>
-          <div class="macro-note">${esc(macro.guide)}${macro.escapeReasons && macro.escapeReasons.length ? " · " + esc(macro.escapeReasons.join(", ")) : ""}</div>
+          <div class="seg-wrap">
+            <div class="seg-head"><span>탈출 단계</span><span style="color:#F87171;">${macro.escapeCount >= 3 ? "경고" : (macro.escapeCount >= 2 ? "주의" : "안정")} ${macro.escapeCount}/${macro.escapeTotal}</span></div>
+            <div class="seg-bar c4">${escSegs}</div>
+            <div class="macro-note" style="margin-top:4px;">${esc(macro.guide)}${macro.escapeReasons && macro.escapeReasons.length ? " · " + esc(macro.escapeReasons.join(", ")) : ""}</div>
+          </div>
+          <div class="seg-wrap">
+            <div class="seg-head"><span>회복 단계</span><span style="color:#34D399;">${macro.recoverCount >= 3 ? "회복" : "미회복"} ${macro.recoverCount}/${macro.recoverTotal}</span></div>
+            <div class="seg-bar c3">${recSegs}</div>
+            <div class="macro-note" style="margin-top:4px;">${macro.recoverReasons && macro.recoverReasons.length ? esc(macro.recoverReasons.join(", ")) : "반등 확인 전까지 대기"}</div>
+          </div>
         </div>
       `;
     }
@@ -2272,21 +2351,87 @@ html, body {
 
             <div class="tm-card">
               <div class="tm-head">
-                <span class="tm-title">🧭 다중 관점 스코어카드</span>
-                <span class="tm-sub">${tm.avgScore}/100 · ${esc(tm.consensus)} 합의 ${tm.agreementPct}%</span>
+                <span class="tm-title">다중 관점 스코어카드 — 매매법 4개 합의</span>
+                <span class="tm-sub">${esc(data.asOfDate || "")}</span>
+              </div>
+              <div class="donut-row">
+                ${(function() {
+                  const r = 22, circ = 2 * Math.PI * r, off = circ * (1 - tm.agreementPct / 100);
+                  const stroke = tm.consensus === "매수" ? "#10B981" : (tm.consensus === "회피" ? "#EF4444" : "#F59E0B");
+                  return `<svg width="56" height="56" viewBox="0 0 56 56"><circle cx="28" cy="28" r="${r}" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="5.5"/><circle cx="28" cy="28" r="${r}" fill="none" stroke="${stroke}" stroke-width="5.5" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" stroke-linecap="round" transform="rotate(-90 28 28)"/><text x="28" y="32" text-anchor="middle" fill="#F8FAFC" font-size="12" font-weight="800" font-family="monospace">${tm.agreementPct}%</text></svg>`;
+                })()}
+                <div>
+                  <div style="font-size:16px;font-weight:800;">${esc(tm.consensus)}${tm.consensus === "대기" ? " (관망)" : ""}</div>
+                  <div class="tm-sub">4개 관점 중 ${esc(tm.consensus)} ${tm.consensusCount}개 · 평균 ${tm.avgScore}/100</div>
+                </div>
               </div>
               ${tm.perspectives.map(p => {
                 const cl = vCls(p.verdict);
+                const barCol = cl === "buy" ? "#10B981" : (cl === "sell" ? "#3B82F6" : "#F59E0B");
                 return `
                   <div class="sc-row">
                     <span>${esc(p.name)}</span>
-                    <div class="sc-bar"><div class="sc-fill ${cl}" style="width:${p.score}%"></div></div>
+                    <div class="sc-bar"><div class="sc-fill" style="width:${p.score}%;background:${barCol};"></div></div>
                     <span class="sc-num">${p.score}</span>
                     <span class="sc-v ${cl}">${esc(p.verdict)}</span>
                   </div>
                 `;
               }).join("")}
+              <div class="sc-check">
+                <div class="sc-check-lbl">${data.price >= tm.avg60 ? "✓" : "·"} 60봉 평균 단가 기준</div>
+                <div class="sc-check-sub">평균 단가 ${fmtPrice(tm.avg60, c)} 대비 ${data.price >= tm.avg60 ? "위" : "아래"}</div>
+              </div>
+              ${tm.ma100 ? `<div class="sc-check">
+                <div class="sc-check-lbl" style="color:${tm.aboveMa100 ? "var(--buy)" : "#F59E0B"};">${tm.aboveMa100 ? "✓" : "!"} 100일선 추세</div>
+                <div class="sc-check-sub">100일선 ${fmtPrice(tm.ma100, c)} ${tm.aboveMa100 ? "상회 — 추세 양호" : "하회 — 보수적 접근"} (${tm.vsMa100Pct > 0 ? "+" : ""}${tm.vsMa100Pct}%)</div>
+              </div>` : ""}
             </div>
+
+            ${(function() {
+              const styles = {
+                trend: {
+                  title: "추세추종형",
+                  fit: tm.aboveMa100 ? 86 : 42,
+                  sit: tm.aboveMa100 ? "100일선 상회 · 상승 추세 유지" : "100일선 하회 · 추세 전환 확인 대기",
+                  ent: `${fmtPrice(tm.breakout, c)} 상단 돌파 안착 시 분할`,
+                  stp: `${fmtPrice(tm.entry1, c)} 이탈 시 비중 축소`,
+                  tgt: `${fmtPrice(tm.target1, c)} 이상 추세 홀딩`,
+                },
+                contrarian: {
+                  title: "역발상 분할형",
+                  fit: tm.buyMet >= 2 ? 90 : (data.latest.rsi <= 40 ? 74 : 48),
+                  sit: `RSI ${data.latest.rsi != null ? data.latest.rsi.toFixed(1) : "-"} · 매수 조건 ${tm.buyMet}/4 충족`,
+                  ent: `${fmtPrice(tm.entry1, c)} 부근 1차 · ${fmtPrice(tm.support2, c)} 2차 분할`,
+                  stp: `${fmtPrice(tm.stopLoss, c)} 종가 이탈 시 정리`,
+                  tgt: `${fmtPrice(tm.target1, c)} 반등 시 절반 익절`,
+                },
+                defensive: {
+                  title: "보수적 방어형",
+                  fit: (!tm.aboveMa100 || (sentiment && sentiment.macro && sentiment.macro.escapeCount >= 2)) ? 92 : 60,
+                  sit: `DXY ${sentiment && sentiment.macro && sentiment.macro.dxy ? sentiment.macro.dxy.toFixed(1) : "-"} · 미10년물 ${sentiment && sentiment.us10y ? sentiment.us10y.price + "%" : "-"}`,
+                  ent: `현금 비중 유지, ${fmtPrice(tm.entry1, c)} 이하 소액만`,
+                  stp: `${fmtPrice(tm.stopLoss, c)}`,
+                  tgt: `${fmtPrice(tm.target1, c)} 청산`,
+                },
+              };
+              const defKey = tm.aboveMa100 ? "trend" : "defensive";
+              window._activeStyleMap = styles;
+              const s = styles[defKey];
+              return `
+                <div class="tm-card" id="styleCard">
+                  <div class="ch-row" style="margin-bottom:8px;">
+                    <button type="button" class="ch-pill ${defKey === "trend" ? "active" : ""}" data-stkey="trend">추세추종형</button>
+                    <button type="button" class="ch-pill ${defKey === "contrarian" ? "active" : ""}" data-stkey="contrarian">역발상 분할형</button>
+                    <button type="button" class="ch-pill ${defKey === "defensive" ? "active" : ""}" data-stkey="defensive">보수적 방어형</button>
+                  </div>
+                  <div class="tm-head"><span class="tm-title" id="stTitle">${s.title}</span><span class="sent-pill good" id="stFit">적합도 ${s.fit}</span></div>
+                  <div class="st-box"><div class="st-k">상황</div><div class="st-v" id="stSit">${esc(s.sit)}</div></div>
+                  <div class="st-box"><div class="st-k">진입</div><div class="st-v" id="stEnt">${esc(s.ent)}</div></div>
+                  <div class="st-box"><div class="st-k">손절</div><div class="st-v" id="stStp">${esc(s.stp)}</div></div>
+                  <div class="st-box"><div class="st-k">목표</div><div class="st-v" id="stTgt">${esc(s.tgt)}</div></div>
+                </div>
+              `;
+            })()}
           `;
         })()}
         <div class="form-label">매수·매도 참고 근거 (${data.eval.score > 0 ? "+" : ""}${data.eval.score}점)</div>
@@ -2326,6 +2471,20 @@ html, body {
         sheet.querySelector("#proChartWrap").innerHTML = p.svg;
         sheet.querySelector("#chRangeTxt").textContent = p.rangeText;
       }
+
+      sheet.querySelectorAll("[data-stkey]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const st = window._activeStyleMap && window._activeStyleMap[btn.dataset.stkey];
+          if (!st) return;
+          sheet.querySelectorAll("[data-stkey]").forEach(b => b.classList.toggle("active", b === btn));
+          sheet.querySelector("#stTitle").textContent = st.title;
+          sheet.querySelector("#stFit").textContent = "적합도 " + st.fit;
+          sheet.querySelector("#stSit").textContent = st.sit;
+          sheet.querySelector("#stEnt").textContent = st.ent;
+          sheet.querySelector("#stStp").textContent = st.stp;
+          sheet.querySelector("#stTgt").textContent = st.tgt;
+        });
+      });
 
       sheet.querySelector("#tfDayBtn").addEventListener("click", () => {
         if (tf !== "1d") { chState.offset = 0; openDetailSheet(symbol, "1d"); }
@@ -2628,8 +2787,95 @@ html, body {
   startAutoRefresh();
   if (indices && indices.length) renderIndices();
   else refreshIndices(false);
+  let fg6Asset = "NDX";
+  const fg6Cache = {};
+
+  function renderFg6(d) {
+    const el = document.getElementById("fg6Card");
+    if (!el) return;
+    const tabs = [["KOSPI","코스피"],["KOSDAQ","코스닥"],["BTC","암호화폐"],["NDX","나스닥"],["DJI","다우존스"]]
+      .map(([k, lbl]) => `<button type="button" class="ch-pill ${fg6Asset === k ? "active" : ""}" data-fg6="${k}">${lbl}</button>`).join("");
+    if (!d) {
+      el.innerHTML = `<div class="sent-head"><span class="sent-title">공포탐욕 지수</span><span class="sent-time">불러오는 중…</span></div><div class="fg6-tabs">${tabs}</div>`;
+      bindFg6Tabs();
+      return;
+    }
+    const ang = -90 + (d.score / 100) * 180;
+    const rad = (ang - 90) * Math.PI / 180;
+    const nx = (50 + 30 * Math.cos(rad)).toFixed(1);
+    const ny = (48 + 30 * Math.sin(rad)).toFixed(1);
+    const archSvg = `<svg width="100" height="58" viewBox="0 0 100 58">
+      <path d="M 12 48 A 38 38 0 0 1 88 48" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="8" stroke-linecap="round"/>
+      <path d="M 12 48 A 38 38 0 0 1 32 16" fill="none" stroke="#3B82F6" stroke-width="8" stroke-linecap="round"/>
+      <path d="M 32 16 A 38 38 0 0 1 68 16" fill="none" stroke="#F59E0B" stroke-width="8"/>
+      <path d="M 68 16 A 38 38 0 0 1 88 48" fill="none" stroke="#EF4444" stroke-width="8" stroke-linecap="round"/>
+      <line x1="50" y1="48" x2="${nx}" y2="${ny}" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"/>
+      <circle cx="50" cy="48" r="3.5" fill="#FFFFFF"/>
+    </svg>`;
+    const axesHtml = (d.axes || []).map(a => {
+      const col = a.score >= 60 ? "#F59E0B" : (a.score <= 40 ? "#3B82F6" : "#60A5FA");
+      return `<div class="fg6-axis"><div class="fg6-axis-head"><span>${esc(a.name)}</span><span style="font-family:var(--font-mono);">${a.score}</span></div><div class="fg6-axis-track"><div class="fg6-axis-fill" style="width:${a.score}%;background:${col};"></div></div></div>`;
+    }).join("");
+    const barsHtml = (d.hist30 || []).map(v => {
+      const col = v >= 60 ? "#F59E0B" : (v >= 40 ? "#60A5FA" : "#2563EB");
+      return `<div class="fg6-b" style="height:${Math.max(10, v)}%;background:${col};" title="${v}"></div>`;
+    }).join("");
+    const cnn = sentiment && sentiment.fearGreed;
+    el.innerHTML = `
+      <div class="sent-head">
+        <span class="sent-title">공포탐욕 지수</span>
+        <span class="sent-time">${esc(d.asOfDate || "")}</span>
+      </div>
+      <div class="fg6-tabs">${tabs}</div>
+      <div class="fg6-top">
+        ${archSvg}
+        <div>
+          <div class="fg6-score">${d.score} <span style="font-size:13px;color:var(--ink-muted);font-weight:700;">/ 100</span></div>
+          <div class="fg6-grade">${esc(d.ratingKo)} · ${esc(d.label)}</div>
+        </div>
+      </div>
+      <div class="fg6-hist4">
+        <div class="fg6-hcell"><div class="sent-hlbl">전일</div><div style="font-family:var(--font-mono);font-weight:800;">${d.prevDay}</div></div>
+        <div class="fg6-hcell"><div class="sent-hlbl">1주</div><div style="font-family:var(--font-mono);font-weight:800;">${d.prevWeek}</div></div>
+        <div class="fg6-hcell"><div class="sent-hlbl">1개월</div><div style="font-family:var(--font-mono);font-weight:800;">${d.prevMonth}</div></div>
+        <div class="fg6-hcell"><div class="sent-hlbl">1년</div><div style="font-family:var(--font-mono);font-weight:800;">${d.prevYear}</div></div>
+      </div>
+      ${axesHtml}
+      <div class="fg6-bars">${barsHtml}</div>
+      <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--ink-muted);margin-top:4px;">
+        <span>최근 30일</span>
+        <span>최저 ${d.min30} · 평균 ${d.avg30} · 최고 ${d.max30}</span>
+      </div>
+      ${cnn ? `<div class="fg6-cnn"><span>CNN 미국 공포탐욕 (S&amp;P 500)</span><strong>${cnn.scoreInt} ${esc(cnn.ratingKo)}</strong></div>` : ""}
+    `;
+    bindFg6Tabs();
+  }
+
+  function bindFg6Tabs() {
+    document.querySelectorAll("[data-fg6]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        fg6Asset = btn.dataset.fg6;
+        if (fg6Cache[fg6Asset]) renderFg6(fg6Cache[fg6Asset]);
+        else loadFg6(fg6Asset);
+      });
+    });
+  }
+
+  async function loadFg6(asset) {
+    renderFg6(fg6Cache[asset] || null);
+    try {
+      const r = await fetch(`api/fear-greed?asset=${encodeURIComponent(asset)}`);
+      const d = await r.json();
+      if (d && d.score != null) {
+        fg6Cache[asset] = d;
+        if (fg6Asset === asset) renderFg6(d);
+      }
+    } catch (e) {}
+  }
+
   if (sentiment) renderSentiment();
   else refreshSentiment(false);
+  loadFg6(fg6Asset);
 
   if (items && items.length) {
     renderList();
