@@ -3551,19 +3551,17 @@ html, body {
             <div class="vd-tile-v">${esc(tm.maxWeight)}</div>
             <div class="vd-tile-sub">ATR ${tm.atrPct}%</div>
           </div>
+          <div class="vd-tile" style="grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;">
+            <div>
+              <div class="vd-tile-k">상단 돌파 · 홀딩</div>
+              <div class="vd-tile-sub" style="margin-top:2px;">현재 대비 ${tm.breakoutPct > 0 ? "+" : ""}${tm.breakoutPct}% · 2차 진입 ${fmtPrice(tm.support2, c)}</div>
+            </div>
+            <div class="vd-tile-v" style="margin-top:0;color:#60A5FA;">${fmtPrice(tm.breakout, c)}</div>
+          </div>
         </div>
         <div class="vd-callout ${callCls}">
           <div class="vd-callout-t">${esc(callTitle)}</div>
           <div class="vd-callout-d">${esc(callDesc)}</div>
-        </div>
-      </div>
-      <div class="tm-card">
-        <div class="tm-head"><span class="tm-title">🛡️ 가격 안전장치 4 · ${esc(symbol.replace(".KS","").replace(".KQ",""))}</span><span class="tm-sub">손익비 1:${tm.rr} · 비중 ${esc(tm.maxWeight)} · ATR ${tm.atrPct}%</span></div>
-        <div class="guard-grid">
-          <div class="guard-cell buy"><div class="guard-lbl">1차 진입가</div><div class="guard-val">${fmtPrice(tm.entry1, c)}</div><div class="guard-pct">${tm.entry1Pct > 0 ? "+" : ""}${tm.entry1Pct}% · 2차 ${fmtPrice(tm.support2, c)}</div></div>
-          <div class="guard-cell sell"><div class="guard-lbl">최종 손절가</div><div class="guard-val">${fmtPrice(tm.stopLoss, c)}</div><div class="guard-pct">현재 대비 ${tm.stopLossPct}%</div></div>
-          <div class="guard-cell buy"><div class="guard-lbl">1차 분할 익절</div><div class="guard-val">${fmtPrice(tm.target1, c)}</div><div class="guard-pct">1차 매수 대비 +${tm.target1Pct}%</div></div>
-          <div class="guard-cell brk"><div class="guard-lbl">상단 돌파 · 홀딩</div><div class="guard-val">${fmtPrice(tm.breakout, c)}</div><div class="guard-pct">현재 대비 ${tm.breakoutPct > 0 ? "+" : ""}${tm.breakoutPct}%</div></div>
         </div>
       </div>
       <div class="tm-card">
