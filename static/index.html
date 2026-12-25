@@ -1198,6 +1198,69 @@ html, body {
 .st-k { font-size: 10.5px; font-weight: 700; color: var(--ink-muted); }
 .st-v { font-size: 12px; font-weight: 700; color: var(--ink); margin-top: 2px; }
 
+/* ── 3-Second Verdict Card ── */
+.verdict-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 15px 14px;
+  margin-bottom: 12px;
+}
+.vd-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.vd-eyebrow { font-size: 11.5px; color: var(--ink-muted); font-weight: 600; }
+.vd-title { font-size: 21px; font-weight: 900; letter-spacing: -0.02em; margin-top: 3px; line-height: 1.15; }
+.vd-title.buy { color: var(--buy); }
+.vd-title.wait { color: #F59E0B; }
+.vd-title.sell { color: var(--sell); }
+.vd-sub { font-size: 12px; color: var(--ink-muted); margin-top: 4px; }
+.vd-score-box { text-align: right; flex-shrink: 0; }
+.vd-score { font-family: var(--font-mono); font-size: 26px; font-weight: 900; line-height: 1; color: var(--ink); }
+.vd-score span { font-size: 13px; color: var(--ink-muted); font-weight: 700; }
+.vd-score-lbl { font-size: 11px; color: var(--ink-muted); margin-top: 4px; }
+.vd-pills { display: flex; flex-wrap: wrap; gap: 6px; margin: 11px 0 12px; }
+.vd-pill {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink-muted);
+  border: 1px solid var(--border);
+}
+.vd-pill.warn { background: rgba(239,68,68,0.14); color: #F87171; border-color: rgba(239,68,68,0.3); }
+.vd-pill.good { background: rgba(16,185,129,0.14); color: #34D399; border-color: rgba(16,185,129,0.3); }
+.vd-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.vd-tile {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 11px 12px;
+}
+.vd-tile-k { font-size: 11px; color: var(--ink-muted); font-weight: 600; }
+.vd-tile-v { font-family: var(--font-mono); font-size: 17px; font-weight: 900; margin-top: 4px; color: var(--ink); }
+.vd-tile-v.buy { color: var(--buy); }
+.vd-tile-v.sell { color: var(--sell); }
+.vd-tile-v.amber { color: #F59E0B; }
+.vd-tile-sub { font-size: 11px; color: var(--ink-muted); margin-top: 2px; font-family: var(--font-mono); }
+.vd-callout {
+  margin-top: 10px;
+  border-radius: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(245,158,11,0.28);
+  background: rgba(245,158,11,0.1);
+}
+.vd-callout.good { border-color: rgba(16,185,129,0.3); background: rgba(16,185,129,0.1); }
+.vd-callout.bad { border-color: rgba(239,68,68,0.3); background: rgba(239,68,68,0.1); }
+.vd-callout-t { font-size: 12px; font-weight: 800; color: #FBBF24; }
+.vd-callout.good .vd-callout-t { color: #34D399; }
+.vd-callout.bad .vd-callout-t { color: #F87171; }
+.vd-callout-d { font-size: 11.5px; color: var(--ink); margin-top: 3px; opacity: 0.92; }
+
 /* ── Main 4-Tab Bar & Ticker Chips ── */
 .main-tabs {
   display: grid;
@@ -3436,7 +3499,64 @@ html, body {
     };
     const defKey = tm.aboveMa100 ? "trend" : "defensive";
     const s = styles[defKey];
+    const mac = (sentiment && sentiment.macro) || null;
+    const escCnt = mac && mac.escapeCount != null ? mac.escapeCount : 0;
+    const recCnt = mac && mac.recoveryCount != null ? mac.recoveryCount : 0;
+    const mktLbl = (data.market === "KR" || symbol.endsWith(".KS") || symbol.endsWith(".KQ")) ? "국장" : "미장";
+    const vdCls = tm.consensus === "매수" ? "buy" : (tm.consensus === "회피" ? "sell" : "wait");
+    const vdHeadline = tm.consensus === "매수"
+      ? (escCnt >= 2 ? "보수적 분할 매수" : "분할 매수 검토")
+      : (tm.consensus === "회피" ? "비중 축소 · 방어" : (escCnt >= 2 ? "관망 · 현금 사수" : "관망 · 추세 확인"));
+    const vdSub = escCnt >= 2 ? `탈출 ${escCnt}단계 · 물타기 금지` : (tm.aboveMa100 ? "추세 양호 · 급등 추격 자제" : "100일선 하회 · 반등 확인 대기");
+    const vdScoreLbl = tm.avgScore >= 60 ? "매수 우위" : (tm.avgScore <= 35 ? "매도 우위" : "매수·매도 팽팽");
+    const callCls = (!tm.aboveMa100 || escCnt >= 3) ? (escCnt >= 3 ? "bad" : "") : "good";
+    const callTitle = `${escCnt >= 2 ? `탈출 ${escCnt}단계` : "매크로 안정"} · ${tm.ma100 ? (tm.aboveMa100 ? "100일선 상회" : "100일선 하회") : "추세 중립"}`;
+    const callDesc = `${tm.ma100 ? `100일선(${fmtPrice(tm.ma100, c)}) 대비 ${tm.vsMa100Pct > 0 ? "+" : ""}${tm.vsMa100Pct}% · ` : ""}현재 매수 조건 ${tm.buyMet}/4`;
     el.innerHTML = `
+      <div class="verdict-card">
+        <div class="vd-top">
+          <div>
+            <div class="vd-eyebrow">3초 판단 · ${esc(data.name || symbol.replace(".KS","").replace(".KQ",""))}</div>
+            <div class="vd-title ${vdCls}">${esc(vdHeadline)}</div>
+            <div class="vd-sub">${esc(vdSub)}</div>
+          </div>
+          <div class="vd-score-box">
+            <div class="vd-score">${tm.avgScore}<span>/100</span></div>
+            <div class="vd-score-lbl">${esc(vdScoreLbl)}</div>
+          </div>
+        </div>
+        <div class="vd-pills">
+          <span class="vd-pill ${escCnt >= 2 ? "warn" : "good"}">탈출 ${escCnt}/4 ${escCnt >= 3 ? "경고" : (escCnt >= 2 ? "주의" : "안정")}</span>
+          <span class="vd-pill ${recCnt >= 2 ? "good" : ""}">회복 ${recCnt}/3 ${recCnt >= 2 ? "회복" : "미회복"}</span>
+          <span class="vd-pill">${mktLbl} · 일봉</span>
+        </div>
+        <div class="vd-grid">
+          <div class="vd-tile">
+            <div class="vd-tile-k">1차 진입가</div>
+            <div class="vd-tile-v buy">${fmtPrice(tm.entry1, c)}</div>
+            <div class="vd-tile-sub">${tm.entry1Pct > 0 ? "+" : ""}${tm.entry1Pct}%</div>
+          </div>
+          <div class="vd-tile">
+            <div class="vd-tile-k">손절가</div>
+            <div class="vd-tile-v sell">${fmtPrice(tm.stopLoss, c)}</div>
+            <div class="vd-tile-sub">${tm.stopLossPct > 0 ? "+" : ""}${tm.stopLossPct}%</div>
+          </div>
+          <div class="vd-tile">
+            <div class="vd-tile-k">1차 목표가</div>
+            <div class="vd-tile-v amber">${fmtPrice(tm.target1, c)}</div>
+            <div class="vd-tile-sub">손익비 1:${tm.rr}</div>
+          </div>
+          <div class="vd-tile">
+            <div class="vd-tile-k">권장 비중</div>
+            <div class="vd-tile-v">${esc(tm.maxWeight)}</div>
+            <div class="vd-tile-sub">ATR ${tm.atrPct}%</div>
+          </div>
+        </div>
+        <div class="vd-callout ${callCls}">
+          <div class="vd-callout-t">${esc(callTitle)}</div>
+          <div class="vd-callout-d">${esc(callDesc)}</div>
+        </div>
+      </div>
       <div class="tm-card">
         <div class="tm-head"><span class="tm-title">🛡️ 가격 안전장치 4 · ${esc(symbol.replace(".KS","").replace(".KQ",""))}</span><span class="tm-sub">손익비 1:${tm.rr} · 비중 ${esc(tm.maxWeight)} · ATR ${tm.atrPct}%</span></div>
         <div class="guard-grid">
