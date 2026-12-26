@@ -74,18 +74,34 @@ NAVER_US_MAP = {
 }
 
 
+import threading
+_DB_INIT_LOCK = threading.Lock()
+_DB_INITED = False
+
+
 def get_db():
-    conn = sqlite3.connect(DB_PATH, timeout=5)
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS quote_cache (
-            symbol TEXT PRIMARY KEY,
-            range_key TEXT,
-            fetched_at INTEGER,
-            payload TEXT
-        )
-        """
-    )
+    global _DB_INITED
+    conn = sqlite3.connect(DB_PATH, timeout=20, check_same_thread=False)
+    conn.execute("PRAGMA busy_timeout=20000")
+    if not _DB_INITED:
+        with _DB_INIT_LOCK:
+            if not _DB_INITED:
+                try:
+                    conn.execute("PRAGMA journal_mode=WAL")
+                except Exception:
+                    pass
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS quote_cache (
+                        symbol TEXT PRIMARY KEY,
+                        range_key TEXT,
+                        fetched_at INTEGER,
+                        payload TEXT
+                    )
+                    """
+                )
+                conn.commit()
+                _DB_INITED = True
     return conn
 
 
