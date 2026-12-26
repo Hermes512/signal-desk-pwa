@@ -1790,7 +1790,7 @@ def api_load():
                 "error": str(e),
             }
 
-    with ThreadPoolExecutor(max_workers=4) as ex:
+    with ThreadPoolExecutor(max_workers=2) as ex:
         idx_fut = ex.submit(fetch_indices, False)
         items = list(ex.map(_load_entry, wl))
         indices = idx_fut.result()
@@ -1842,7 +1842,7 @@ def api_watchlist():
                 "error": str(e),
             }
 
-    with ThreadPoolExecutor(max_workers=4) as ex:
+    with ThreadPoolExecutor(max_workers=2) as ex:
         items = list(ex.map(_load_one, symbols))
     return jsonify(items=items)
 
