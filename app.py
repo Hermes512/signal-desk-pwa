@@ -1774,7 +1774,7 @@ def api_load():
                 "error": str(e),
             }
 
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    with ThreadPoolExecutor(max_workers=4) as ex:
         idx_fut = ex.submit(fetch_indices, False)
         items = list(ex.map(_load_entry, wl))
         indices = idx_fut.result()
@@ -1804,7 +1804,7 @@ def api_watchlist():
     raw = (request.args.get("symbols") or "").strip()
     force = request.args.get("force") == "1"
     if raw:
-        symbols = [s.strip().upper() for s in raw.split(",") if s.strip()][:16]
+        symbols = [s.strip().upper() for s in raw.split(",") if s.strip()][:30]
     else:
         symbols = [x["symbol"] for x in DEFAULT_WATCHLIST]
 
@@ -1826,7 +1826,7 @@ def api_watchlist():
                 "error": str(e),
             }
 
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    with ThreadPoolExecutor(max_workers=4) as ex:
         items = list(ex.map(_load_one, symbols))
     return jsonify(items=items)
 

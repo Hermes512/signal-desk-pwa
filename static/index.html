@@ -1411,23 +1411,67 @@ html, body {
 #stockList.sort-mode .stock-card {
   border-style: dashed;
   border-color: rgba(148,163,184,0.45);
-  touch-action: none;
+  touch-action: pan-y;
   user-select: none;
-  cursor: grab;
   position: relative;
+  padding-right: 58px;
 }
 .drag-badge {
   display: none;
   position: absolute;
-  top: 8px;
+  top: 50%;
   right: 10px;
-  font-size: 13px;
+  transform: translateY(-50%);
+  width: 38px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
   font-weight: 800;
-  color: var(--ink-muted);
+  color: var(--ink);
+  background: rgba(148,163,184,0.16);
+  border: 1px solid rgba(148,163,184,0.34);
+  border-radius: 10px;
   letter-spacing: -1px;
-  pointer-events: none;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+  z-index: 3;
 }
-#stockList.sort-mode .drag-badge { display: inline-block; }
+.drag-badge:active { cursor: grabbing; background: rgba(56,189,248,0.22); }
+#stockList.sort-mode .drag-badge { display: inline-flex; }
+.sort-hint {
+  font-size: 12px;
+  color: var(--ink-muted);
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(148,163,184,0.10);
+  margin-bottom: 8px;
+  text-align: center;
+}
+.sd-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%) translateY(16px);
+  background: rgba(15, 23, 42, 0.94);
+  color: #f8fafc;
+  border: 1px solid rgba(148,163,184,0.28);
+  padding: 10px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  z-index: 9999;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  max-width: calc(100vw - 32px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.28);
+}
+.sd-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 .stock-card.dragging, .sym-chip.dragging {
   opacity: 0.45;
   transform: scale(0.97);
@@ -1873,7 +1917,24 @@ html, body {
       return;
     }
 
-    wrap.innerHTML = filtered.map(it => {
+    const sortHintHtml = sortMode
+      ? `<div class="sort-hint">⋮⋮ 손잡이를 끌어서 순서를 바꾸세요 · 다른 곳은 그대로 스크롤돼요</div>`
+      : "";
+
+    wrap.innerHTML = sortHintHtml + filtered.map(it => {
+      if (it.loading) {
+        return `
+          <button type="button" class="stock-card" data-sym="${esc(it.symbol)}">
+            <div class="stock-top">
+              <div>
+                <div class="sym-line"><span class="sym">${esc(it.symbol)}</span><span class="mkt-pill">${esc(it.market || "US")}</span></div>
+                <div class="stock-name">${esc(it.name || it.symbol)}</div>
+              </div>
+              <div class="stock-name">시세 불러오는 중…</div>
+            </div>
+          </button>
+        `;
+      }
       if (it.error || !it.eval) {
         return `
           <button type="button" class="stock-card" data-sym="${esc(it.symbol)}">
@@ -1990,23 +2051,29 @@ html, body {
 
     wrap.classList.toggle("sort-mode", sortMode);
     wrap.querySelectorAll("[data-sym]").forEach(el => {
-      if (!el.querySelector(".drag-badge")) {
-        const b = document.createElement("span");
-        b.className = "drag-badge";
-        b.textContent = "⋮⋮";
-        el.appendChild(b);
+      let handle = el.querySelector(".drag-badge");
+      if (!handle) {
+        handle = document.createElement("span");
+        handle.className = "drag-badge";
+        handle.setAttribute("role", "button");
+        handle.setAttribute("aria-label", "순서 이동 손잡이");
+        handle.textContent = "⋮⋮";
+        el.appendChild(handle);
       }
-      el.addEventListener("click", () => {
-        if (sortMode) return;
+      el.addEventListener("click", e => {
+        if (sortMode || e.target.closest(".drag-badge")) return;
         openDetailSheet(el.dataset.sym);
       });
       if (sortMode) {
         let dragSym = null;
         let lastOver = null;
-        el.addEventListener("pointerdown", e => {
+        handle.addEventListener("click", e => { e.stopPropagation(); e.preventDefault(); });
+        handle.addEventListener("pointerdown", e => {
+          e.stopPropagation();
+          e.preventDefault();
           dragSym = el.dataset.sym;
           el.classList.add("dragging");
-          try { el.setPointerCapture(e.pointerId); } catch (_) {}
+          try { handle.setPointerCapture(e.pointerId); } catch (_) {}
           const onMove = ev => {
             const hit = document.elementFromPoint(ev.clientX, ev.clientY);
             const target = hit && hit.closest("#stockList [data-sym]");
@@ -2024,13 +2091,13 @@ html, body {
                 syncAllChips();
               }
             }
-            el.removeEventListener("pointermove", onMove);
-            el.removeEventListener("pointerup", onUp);
-            el.removeEventListener("pointercancel", onUp);
+            handle.removeEventListener("pointermove", onMove);
+            handle.removeEventListener("pointerup", onUp);
+            handle.removeEventListener("pointercancel", onUp);
           };
-          el.addEventListener("pointermove", onMove);
-          el.addEventListener("pointerup", onUp);
-          el.addEventListener("pointercancel", onUp);
+          handle.addEventListener("pointermove", onMove);
+          handle.addEventListener("pointerup", onUp);
+          handle.addEventListener("pointercancel", onUp);
         });
       }
     });
@@ -2300,24 +2367,108 @@ html, body {
     } catch (e) {}
   }
 
-  async function refreshWatchlist(force) {
-    const defs = getWatchlistDefs();
-    const syms = defs.map(d => d.symbol).join(",");
-    if (force) document.getElementById("subStatus").textContent = "실시간 시세 갱신 중…";
-    refreshIndices(force);
-    refreshSentiment(force);
+  let _toastTimer = null;
+  function showToast(msg, ms) {
+    let t = document.getElementById("sdToast");
+    if (!t) {
+      t = document.createElement("div");
+      t.id = "sdToast";
+      t.className = "sd-toast";
+      document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(_toastTimer);
+    if (ms !== 0) {
+      _toastTimer = setTimeout(() => t.classList.remove("show"), ms || 2400);
+    }
+  }
+
+  async function addStockOptimistic(sym, name, mkt) {
+    const U = String(sym || "").toUpperCase();
+    if (!U) return;
+    const market = mkt || (U.endsWith(".KS") || U.endsWith(".KQ") ? "KR" : "US");
+    const label = name || U;
+    sSet("sym:" + U, JSON.stringify({ symbol: U, name: label, market }));
     try {
-      const res = await fetch(`api/watchlist?symbols=${encodeURIComponent(syms)}${force ? "&force=1" : ""}`);
-      const data = await res.json();
-      if (data && Array.isArray(data.items) && data.items.length) {
-        items = data.items;
+      const curOrder = getWatchlistDefs().map(d => d.symbol);
+      if (!curOrder.includes(U)) curOrder.push(U);
+      saveOrder(curOrder);
+    } catch (e) {}
+    if (!items.some(it => String(it.symbol || "").toUpperCase() === U)) {
+      items = items.concat([{ symbol: U, name: label, market, loading: true }]);
+    }
+    tabSymbol = U;
+    syncAllChips();
+    renderList();
+    showToast(`${label} 추가됨 · 시세 불러오는 중…`, 0);
+    try {
+      const res = await fetch(`api/quote?symbol=${encodeURIComponent(U)}&interval=1d`);
+      const q = await res.json();
+      if (q && !q.error) {
+        const bars = Array.isArray(q.bars) ? q.bars : [];
+        const closes = bars.map(b => b.close).filter(v => v != null);
+        const hi = closes.length ? Math.max(...closes) : q.price;
+        const dd = hi > 0 ? ((q.price - hi) / hi) * 100 : 0;
+        const built = Object.assign({}, q, {
+          symbol: U,
+          name: q.name || label,
+          market: q.market || market,
+          sparkline: closes.slice(-20),
+          drawdownPct: q.drawdownPct != null ? q.drawdownPct : Number(dd.toFixed(2)),
+          loading: false,
+        });
+        items = items.map(it => String(it.symbol || "").toUpperCase() === U ? built : it);
         try { localStorage.setItem("sd_cached_items", JSON.stringify(items)); } catch (e) {}
         renderList();
+        showToast(`${label} 추가 완료!`, 2200);
+      } else {
+        showToast(`${label} 추가됨 (시세는 잠시 후 반영)`, 2600);
+        refreshWatchlist(false);
       }
-      lastRefreshLabel = new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-      updateStatusLine();
     } catch (e) {
-      document.getElementById("subStatus").textContent = "시세 갱신에 실패했어요";
+      showToast(`${label} 추가됨 (시세는 잠시 후 반영)`, 2600);
+    }
+  }
+
+  let _wlInFlight = false;
+  async function refreshWatchlist(force) {
+    if (_wlInFlight && !force) return;
+    _wlInFlight = true;
+    const defs = getWatchlistDefs();
+    const allSyms = defs.map(d => d.symbol);
+    if (force) document.getElementById("subStatus").textContent = "실시간 시세 갱신 중…";
+    if (force || !indices || !indices.length) refreshIndices(force);
+    if (force || !sentiment) refreshSentiment(force);
+    try {
+      const CHUNK = 5;
+      let anyOk = false;
+      const bySym = new Map(items.map(it => [String(it.symbol || "").toUpperCase(), it]));
+      for (let i = 0; i < allSyms.length; i += CHUNK) {
+        const chunk = allSyms.slice(i, i + CHUNK);
+        try {
+          const res = await fetch(`api/watchlist?symbols=${encodeURIComponent(chunk.join(","))}${force ? "&force=1" : ""}`);
+          if (!res.ok) continue;
+          const data = await res.json();
+          if (data && Array.isArray(data.items) && data.items.length) {
+            anyOk = true;
+            data.items.forEach(it => {
+              if (it && it.symbol) bySym.set(String(it.symbol).toUpperCase(), it);
+            });
+            items = allSyms.map(s => bySym.get(s.toUpperCase())).filter(Boolean);
+            renderList();
+          }
+        } catch (e) {}
+      }
+      if (anyOk) {
+        try { localStorage.setItem("sd_cached_items", JSON.stringify(items)); } catch (e) {}
+        lastRefreshLabel = new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+        updateStatusLine();
+      } else if (force) {
+        document.getElementById("subStatus").textContent = "일시 지연 중 · 캐시 표시";
+      }
+    } finally {
+      _wlInFlight = false;
     }
   }
 
@@ -3028,11 +3179,8 @@ html, body {
           const sym = btn.dataset.pick.toUpperCase();
           const name = btn.dataset.name || sym;
           const mkt = btn.dataset.mkt || (sym.endsWith(".KS") || sym.endsWith(".KQ") ? "KR" : "US");
-          sSet("sym:" + sym, JSON.stringify({ symbol: sym, name, market: mkt }));
-          tabSymbol = sym;
-          syncAllChips();
           closeSheet();
-          refreshWatchlist(false);
+          addStockOptimistic(sym, name, mkt);
         });
       });
     }
@@ -3391,50 +3539,7 @@ html, body {
     if (!defs.find(d => d.symbol === tabSymbol) && defs.length && !tabSymbol) tabSymbol = defs[0].symbol;
     el.innerHTML = defs.map(d => `<button type="button" class="sym-chip ${d.symbol === tabSymbol ? "active" : ""}" data-tchip="${esc(d.symbol)}">${esc(d.name)}</button>`).join("");
     el.querySelectorAll("[data-tchip]").forEach(btn => {
-      let holdTimer = null;
-      let dragging = false;
-      let lastOver = null;
-      btn.addEventListener("pointerdown", e => {
-        const fromSym = btn.dataset.tchip;
-        const startX = e.clientX, startY = e.clientY;
-        holdTimer = setTimeout(() => {
-          dragging = true;
-          btn.classList.add("dragging");
-          try { btn.setPointerCapture(e.pointerId); } catch (_) {}
-        }, 220);
-        const onMove = ev => {
-          if (!dragging) {
-            if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 10) clearTimeout(holdTimer);
-            return;
-          }
-          const hit = document.elementFromPoint(ev.clientX, ev.clientY);
-          const target = hit && hit.closest(`#${containerId} [data-tchip]`);
-          if (lastOver && lastOver !== target) lastOver.classList.remove("drag-over");
-          if (target && target !== btn) { target.classList.add("drag-over"); lastOver = target; }
-          else lastOver = null;
-        };
-        const onUp = () => {
-          clearTimeout(holdTimer);
-          btn.classList.remove("dragging");
-          if (dragging && lastOver) {
-            const toSym = lastOver.dataset.tchip;
-            lastOver.classList.remove("drag-over");
-            if (moveSymbolOrder(fromSym, toSym)) {
-              syncAllChips();
-              renderList();
-            }
-          }
-          setTimeout(() => { dragging = false; }, 0);
-          btn.removeEventListener("pointermove", onMove);
-          btn.removeEventListener("pointerup", onUp);
-          btn.removeEventListener("pointercancel", onUp);
-        };
-        btn.addEventListener("pointermove", onMove);
-        btn.addEventListener("pointerup", onUp);
-        btn.addEventListener("pointercancel", onUp);
-      });
       btn.addEventListener("click", () => {
-        if (dragging) return;
         tabSymbol = btn.dataset.tchip;
         syncAllChips();
         if (activeMainTab === "chart") loadTabQuote(tabSymbol, tabTf, "chart");
@@ -3547,10 +3652,8 @@ html, body {
     if (addWatchBtn) {
       addWatchBtn.addEventListener("click", () => {
         const mkt = symbol.endsWith(".KS") || symbol.endsWith(".KQ") ? "KR" : "US";
-        sSet("sym:" + symbol, JSON.stringify({ symbol, name: data.name || symbol, market: mkt }));
         addWatchBtn.remove();
-        syncAllChips();
-        refreshWatchlist(false);
+        addStockOptimistic(symbol, data.name || symbol, mkt);
       });
     }
     el.querySelectorAll("[data-ttf]").forEach(b => b.addEventListener("click", () => { tabTf = b.dataset.ttf; chState.offset = 0; loadTabQuote(symbol, tabTf, "chart"); }));
