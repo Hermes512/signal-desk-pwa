@@ -844,12 +844,27 @@ html, body {
   box-shadow: 0 1px 4px rgba(0,0,0,0.45);
 }
 .gauge-ticks {
-  display: flex;
-  justify-content: space-between;
+  position: relative;
+  height: 15px;
   font-size: 10.5px;
   font-weight: 700;
   color: var(--ink-muted);
   margin-bottom: 9px;
+}
+.gauge-ticks span {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+}
+.gauge-ticks .tk-l { left: 0; }
+.gauge-ticks .tk-c { transform: translateX(-50%); }
+.gauge-ticks .tk-r { right: 0; }
+.gauge-track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: 999px;
 }
 .gauge-ticks .t-warn { color: #D97706; }
 .gauge-ticks .t-bad  { color: var(--sell); }
@@ -2137,10 +2152,10 @@ html, body {
             <span class="gauge-dot" style="left:${pct.toFixed(1)}%"></span>
           </div>
           <div class="gauge-ticks">
-            <span>0</span>
-            <span class="t-warn">20 주의</span>
-            <span class="t-bad">30 공포</span>
-            <span>40</span>
+            <span class="tk-l">0</span>
+            <span class="tk-c t-warn" style="left:50%">20 주의</span>
+            <span class="tk-c t-bad" style="left:75%">30 공포</span>
+            <span class="tk-r">40</span>
           </div>
           <div class="sent-hist">
             <div class="sent-hcell"><div class="sent-hlbl">전일</div><div class="sent-hval">${Number(vix.prevDay).toFixed(2)}</div></div>
@@ -2172,10 +2187,10 @@ html, body {
             <span class="gauge-dot" style="left:${pct.toFixed(1)}%"></span>
           </div>
           <div class="gauge-ticks">
-            <span class="t-good">0 공포</span>
-            <span class="t-good">25 매수 우호</span>
-            <span class="t-warn">75 과열</span>
-            <span class="t-bad">100 탐욕</span>
+            <span class="tk-l t-good">0 공포</span>
+            <span class="tk-c t-good" style="left:25%">25 매수 우호</span>
+            <span class="tk-c t-warn" style="left:75%">75 과열</span>
+            <span class="tk-r t-bad">100 탐욕</span>
           </div>
           <div class="sent-hist">
             <div class="sent-hcell"><div class="sent-hlbl">전일</div><div class="sent-hval ${valCls(fg.prevDay)}">${Number(fg.prevDay).toFixed(1)}</div></div>
